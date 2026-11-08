@@ -1882,8 +1882,8 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
             workspace.files[file].semantic.bindings[node.token].symbol < 0 &&
             syntax.language.diagnostics.count == 0 {
             name := analysis_text(workspace, file, i);
-            // The compiler installs OUT and HOST without source declarations.
-            if name == "_" || name == "OUT" || name == "HOST" ||
+            // The compiler installs OUT and EXEC without source declarations.
+            if name == "_" || name == "OUT" || name == "EXEC" ||
                 name.starts_with("#") || !language_identifier_valid(name) continue;
             analysis_add_diagnostic(workspace, file, node.start, node.end, "Unresolved identifier.");
         }

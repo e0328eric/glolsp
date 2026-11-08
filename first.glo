@@ -128,7 +128,7 @@ glolsp_executable :: (name: str = "glolsp") -> str {
 
 glolsp_default_install_prefix :: () -> str {
     variable := "HOME";
-    #if HOST.os == .Windows variable = "USERPROFILE";
+    #if EXEC.os == .Windows variable = "USERPROFILE";
     if environment_get_or(variable, "") == {
     case .Err(failure);
         report_error(failure);
