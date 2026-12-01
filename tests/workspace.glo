@@ -20,29 +20,21 @@ workspace_test_write :: (path: str, source: str) {
 
 workspace_test_uri :: () {
     path := workspace_uri_to_path("file:///tmp/a%20b%23%25%ED%95%9C%EA%B8%80.glo");
-    defer path.free();
     #assert path == "/tmp/a b#%한글.glo";
     uri := workspace_path_to_uri(path);
-    defer uri.free();
     #assert uri == "file:///tmp/a%20b%23%25%ED%95%9C%EA%B8%80.glo";
     local := workspace_uri_to_path("file://localhost/tmp/a.glo");
-    defer local.free();
     #assert local == "/tmp/a.glo";
     windows := workspace_path_to_uri("C:\\Temp\\a b.glo");
-    defer windows.free();
     #assert windows == "file:///C:/Temp/a%20b.glo";
     windows_path := workspace_uri_to_path(windows);
-    defer windows_path.free();
     #assert windows_path == "C:/Temp/a b.glo";
     verbatim := workspace_path_to_uri("\\\\?\\C:\\Temp\\a b.glo");
-    defer verbatim.free();
     #assert verbatim == "file:///C:/Temp/a%20b.glo";
     unc := workspace_path_to_uri("\\\\server\\share\\file.glo");
-    defer unc.free();
     #assert unc == "file://server/share/file.glo";
     for malformed: .["file:///a%", "file:///a%GG", "file:///a%00", "https://a/a.glo"] {
         invalid := workspace_uri_to_path(malformed);
-        defer invalid.free();
         #assert invalid.count == 0;
     }
 }
@@ -71,7 +63,6 @@ workspace_test_completion_descriptors :: () {
     if before < 0 return;
     for 0..50 {
         completions := workspace_complete_import(&workspace, -1, "", false);
-        for path: completions.paths.view() path.free();
         completions.paths.free();
     }
     #assert workspace_test_open_descriptors() == before;
@@ -79,7 +70,6 @@ workspace_test_completion_descriptors :: () {
 
 workspace_test_file_uri :: (path: str) -> str {
     normalized := workspace_normalize_path(path);
-    defer normalized.free();
     return workspace_path_to_uri(normalized);
 }
 
@@ -94,7 +84,6 @@ workspace_test_file_limit :: (root: str) {
     #assert workspace.prelude >= 0 && workspace.counted_files == 0;
     workspace.file_limit = 1;
     first_uri := workspace_test_file_uri(tprint("{}/limit_first.glo", root));
-    defer first_uri.free();
     first := workspace_open(&workspace, first_uri,
         "#import \"./limit_a.glo\";\n#import \"./limit_b.glo\";\n", 1);
     #assert first >= 0;
@@ -102,7 +91,6 @@ workspace_test_file_limit :: (root: str) {
     #assert workspace.files[first].imports[0].target >= 0;
     #assert workspace.files[first].imports[1].target == -1;
     second_uri := workspace_test_file_uri(tprint("{}/limit_second.glo", root));
-    defer second_uri.free();
     #assert workspace_open(&workspace, second_uri, "second :: 2;", 1) >= 0;
     #assert workspace_open(&workspace, "untitled:limit", "third :: 3;", 1) >= 0;
 }
@@ -125,9 +113,7 @@ workspace_test_aliases :: (root: str) {
     path := tprint("{}/alias.glo", root);
     workspace_test_write(path, "alias_value :: 1;");
     normalized := workspace_normalize_path(path);
-    defer normalized.free();
     first := workspace_path_to_uri(normalized);
-    defer first.free();
     second := tprint("file://localhost{}", normalized);
     workspace: Workspace;
     defer workspace_destroy(&workspace);
@@ -152,9 +138,7 @@ workspace_test_aliases :: (root: str) {
 // `file:/path` has no authority. Untitled buffers get a private overlay path.
 workspace_test_uri_forms :: () {
     short := workspace_uri_to_path("file:/tmp/a%20b.glo");
-    defer short.free();
     expected := workspace_normalize_path("/tmp/a b.glo");
-    defer expected.free();
     #assert short == expected;
     workspace: Workspace;
     defer workspace_destroy(&workspace);
@@ -183,11 +167,9 @@ workspace_test_unreadable_scan :: (root: str) {
     workspace: Workspace;
     defer workspace_destroy(&workspace);
     uri := workspace_test_file_uri(scan);
-    defer uri.free();
     workspace_scan_root(&workspace, uri);
     for name: .["a", "b", "c"] {
         path := workspace_normalize_path(tprint("{}/{}/scanned_{}.glo", scan, name, name));
-        defer path.free();
         #assert workspace_find_path(&workspace, path) >= 0;
     }
 }
@@ -275,7 +257,6 @@ workspace_test_compiler_results :: (root: str) {
     workspace: Workspace;
     defer workspace_destroy(&workspace);
     main_uri := workspace_test_file_uri(tprint("{}/snapshot.glo", root));
-    defer main_uri.free();
     source :: "a::1;\rb::missing;\r";
     index := workspace_open(&workspace, main_uri, source, 1);
     path := workspace.files[index].path;
@@ -323,7 +304,6 @@ workspace_test_compiler_results :: (root: str) {
     #assert diagnostics.to_string().contains("\"end\":{\"line\":1,\"character\":10}");
 
     other_uri := workspace_test_file_uri(tprint("{}/snapshot_other.glo", root));
-    defer other_uri.free();
     other := workspace_open(&workspace, other_uri, "c::1;", 1);
     #assert workspace_test_generated(&workspace, index, .["g1"]);
     base := workspace.files.count;
@@ -406,7 +386,7 @@ main :: () {
     }
     completion_parses := workspace.parse_count;
     completions := workspace_complete_import(&workspace, -1, "Sha", false);
-    defer { for path: completions.paths.view() path.free(); }
+    defer completions.paths.free();
     #assert !completions.incomplete && completions.paths.count == 2;
     #assert completions.paths[0] == "Shapes" && completions.paths[1] == "Shapes/";
     #assert workspace.files.count == prelude_files && workspace.parse_count == completion_parses;
@@ -422,7 +402,6 @@ main :: () {
     #assert workspace_load(&workspace, main_path) == index;
     #assert workspace.parse_count == initial_parses;
     part_uri := workspace_path_to_uri(part_path);
-    defer part_uri.free();
     #assert workspace_open(&workspace, part_uri, "#public value :: 2;", 1) == part;
     #assert workspace.parse_count == initial_parses + 1;
     #assert workspace.files[part].open;
@@ -452,7 +431,6 @@ main :: () {
     workspace_close(&workspace, part);
     #assert !workspace.files[part].active;
     root_uri := workspace_path_to_uri(root);
-    defer root_uri.free();
     workspace_add_root(&workspace, root_uri);
     #assert workspace.roots.count == 1;
     workspace_scan_root(&workspace, root_uri);
@@ -475,7 +453,6 @@ main :: () {
     workspace_test_write("build/workspace-fixtures/modules/Root_Module.glo",
         "#public Root_Value :: 1;");
     module_root := workspace_path_to_uri("build/workspace-fixtures/modules");
-    defer module_root.free();
     // Like `glosso compile`, module names are not searched in workspace roots.
     plain: Workspace;
     defer workspace_destroy(&plain);
@@ -501,7 +478,6 @@ main :: () {
     dynamic_input.free();
     root_modules := workspace_complete_import(&dynamic, caller, "Root", false);
     #assert root_modules.paths.count == 1 && root_modules.paths[0] == "Root_Module";
-    for path: root_modules.paths.view() path.free();
     root_modules.paths.free();
     workspace_remove_root(&dynamic, module_root);
     #assert dynamic.files[caller].imports[0].target == -1;

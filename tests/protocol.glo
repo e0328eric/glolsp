@@ -206,7 +206,6 @@ main :: () {
         case .Ok(document);
             #assert json_text(json_field(?&document.root, "t")) == "x\u{FFFD}";
     }
-    repaired.free();
 
     // Frames: a skipped body keeps the stream aligned for the next message.
     input := frame_file(

@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -16,6 +17,14 @@ from integration import LspClient, position, source_range
 def labels(result):
     items = result.get("items", []) if isinstance(result, dict) else result
     return {item["label"] for item in items}
+
+
+def default_std():
+    if os.environ.get("GLOSSO_STD"):
+        return Path(os.environ["GLOSSO_STD"])
+    if sys.platform == "win32":
+        return Path(os.environ["APPDATA"]) / "glosso/std"
+    return Path.home() / ".local/glosso/std"
 
 
 class WorkspaceRegressions(unittest.TestCase):
@@ -237,6 +246,100 @@ class WorkspaceRegressions(unittest.TestCase):
             "textDocument": {"uri": uri}, "position": {"line": 0, "character": 12},
         })
         self.assertIn("helpers", labels(completion))
+
+    def links(self, client, uri):
+        result = client.request("textDocument/documentLink", {"textDocument": {"uri": uri}})
+        return [link["target"] for link in result]
+
+    def pull(self, client, uri):
+        return client.request("textDocument/diagnostic", {"textDocument": {"uri": uri}})["items"]
+
+    # glofmt.toml at a root adds module paths relative to its directory.
+    def test_project_config_module_paths(self):
+        modules = self.root / "modules"
+        modules.mkdir()
+        (modules / "helpers.glo").write_text("#public helper::()->s32{return 1;}\n")
+        extra = self.root / "extra dir/Nested"
+        extra.mkdir(parents=True)
+        (extra / "module.glo").write_text("#public nested::()->s32{return 2;}\n")
+        (self.root / "glofmt.toml").write_text('module_path = ["modules", "extra dir"]\n')
+        sub = self.root / "sub"
+        sub.mkdir()
+        source = '#import "helpers";\n#import "Nested";\nx::()->s32{return helper() + nested();}\n'
+        uri = (sub / "main.glo").as_uri()
+        client = self.start()
+        client.open(uri, source)
+        self.assertEqual(self.diagnostics(client, uri, 1), [])
+        self.assertEqual(self.links(client, uri),
+                         [(modules / "helpers.glo").as_uri(), (extra / "module.glo").as_uri()])
+        for line, module in enumerate(("helpers", "Nested")):
+            completion = client.request("textDocument/completion", {
+                "textDocument": {"uri": uri}, "position": {"line": line, "character": 12},
+            })
+            self.assertIn(module, labels(completion))
+        client.stop()
+        self.assertEqual(client.errors, [])
+
+    # Editing glofmt.toml applies once the client reports the change.
+    def test_project_config_reloads_on_watched_change(self):
+        client = self.start()
+        uri, source = self.module_name_project()
+        client.open(uri, source)
+        errors = [d["message"] for d in self.diagnostics(client, uri, 1)]
+        self.assertTrue(any('cannot find module "helpers"' in message for message in errors), errors)
+        config = self.root / "glofmt.toml"
+        config.write_text('module_path = "."\n')
+        client.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": config.as_uri(), "type": 1}]})
+        self.assertEqual(self.pull(client, uri), [])
+        self.assertEqual(self.links(client, uri), [(self.root / "helpers.glo").as_uri()])
+        config.unlink()
+        client.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": config.as_uri(), "type": 3}]})
+        errors = [d["message"] for d in self.pull(client, uri)]
+        self.assertTrue(any('cannot find module "helpers"' in message for message in errors), errors)
+
+    # std_path selects the library; stdPath and GLOSSO_STD still take precedence.
+    def test_project_config_std_path_and_precedence(self):
+        installed = default_std()
+        standard = self.root / "project std"
+        shutil.copytree(installed, standard)
+        (standard / "Configured.glo").write_text("#public Marker::struct{}\n")
+        (self.root / "glofmt.toml").write_text("std_path = 'project std' # literal string\n")
+        uri = (self.root / "main.glo").as_uri()
+        source = '#import "Configured";\nmain::(){}\n'
+        environment = dict(os.environ)
+        environment.pop("GLOSSO_STD", None)
+        client = self.start(environment=environment)
+        client.open(uri, source)
+        self.assertEqual(self.diagnostics(client, uri, 1), [])
+        self.assertEqual(self.links(client, uri), [(standard / "Configured.glo").as_uri()])
+        client.stop()
+        for options, overridden in (({"stdPath": str(installed)}, environment),
+                                    ({}, dict(environment, GLOSSO_STD=str(installed)))):
+            with self.subTest(options=options):
+                client = self.start(options=options, environment=overridden)
+                client.open(uri, source)
+                errors = [d["message"] for d in self.diagnostics(client, uri, 1)]
+                self.assertTrue(any('cannot find module "Configured"' in message for message in errors),
+                                errors)
+                client.stop()
+
+    # Bad settings are reported on stderr and leave the defaults in place.
+    def test_project_config_errors_are_reported(self):
+        uri = (self.root / "main.glo").as_uri()
+        source = '#import "String_Builder";\nmain::(){}\n'
+        for text, message in (('module_path = "unterminated\n', "invalid TOML"),
+                              ("module_path = 42\n", "module_path must be"),
+                              ('std_path = ""\n', "std_path must be"),
+                              ('module_path = "absent"\n', "module_path does not name a directory")):
+            with self.subTest(text=text):
+                (self.root / "glofmt.toml").write_text(text)
+                client = self.start()
+                client.open(uri, source)
+                self.assertEqual(self.diagnostics(client, uri, 1), [])
+                client.stop()
+                output = "".join(client.errors)
+                self.assertIn("glofmt.toml", output)
+                self.assertIn(message, output)
 
     # F10
     def test_untitled_and_short_file_uris_are_checked(self):

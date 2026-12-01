@@ -33,6 +33,12 @@ Rpc_Header :: struct {
     reason: str;
 }
 
+/// A builder that grows in temporary storage and is never freed. Its text lives
+/// until the server's next event, or the worker's next job.
+temp_builder :: () -> String_Builder {
+    return String_Builder.make_len_cap(.allocator = context.temp_allocator);
+}
+
 // A line on stderr; stdout carries only LSP frames.
 rpc_report :: (message: str) {
     output := File.stderr();
@@ -166,37 +172,40 @@ write_json_value :: (out: *String_Builder, value: ?*Json) {
     out.write_string("null");
 }
 
-rpc_send :: (output: *File, body: str) -> bool {
-    header := tprint("Content-Length: {}\r\n\r\n", body.count);
-    for text: .[header, body] {
-        offset: ssize = 0;
-        while offset < text.count {
-            if output.write(text[offset..]) == {
-            case .Err;
-                return false;
-            case .Ok(count);
-                if count <= 0 return false;
-                offset += count;
-            }
+rpc_write :: (output: *File, text: str) -> bool {
+    offset: ssize = 0;
+    while offset < text.count {
+        if output.write(text[offset..]) == {
+        case .Err;
+            return false;
+        case .Ok(count);
+            if count <= 0 return false;
+            offset += count;
         }
     }
     return true;
 }
 
+/// Sends one message whose body is `parts` concatenated.
+rpc_send :: (output: *File, parts: ...str) -> bool {
+    length: ssize = 0;
+    for part: parts length += part.count;
+    if !rpc_write(output, tprint("Content-Length: {}\r\n\r\n", length)) return false;
+    for part: parts if !rpc_write(output, part) return false;
+    return true;
+}
+
 rpc_response :: (output: *File, id: ?*Json, result: str) -> bool {
-    out: String_Builder;
-    defer out.free();
-    out.write_string("{\"jsonrpc\":\"2.0\",\"id\":");
-    write_json_value(&out, id);
-    out.write_string(",\"result\":");
-    out.write_string(result);
-    out.write_byte(#char "}");
-    return rpc_send(output, out.to_string());
+    envelope := temp_builder();
+    envelope.write_string("{\"jsonrpc\":\"2.0\",\"id\":");
+    write_json_value(&envelope, id);
+    envelope.write_string(",\"result\":");
+    // A result can be megabytes of JSON; send it without copying it.
+    return rpc_send(output, envelope.to_string(), result, "}");
 }
 
 rpc_error :: (output: *File, id: ?*Json, code: ssize, message: str) -> bool {
-    out: String_Builder;
-    defer out.free();
+    out := temp_builder();
     out.write_string("{\"jsonrpc\":\"2.0\",\"id\":");
     write_json_value(&out, id);
     out.write_string(",\"error\":{\"code\":");
@@ -208,8 +217,7 @@ rpc_error :: (output: *File, id: ?*Json, code: ssize, message: str) -> bool {
 }
 
 rpc_read_frame :: (input: *File) -> Rpc_Frame {
-    header: String_Builder;
-    defer header.free();
+    header := temp_builder();
     while header.buf.count < 16384 {
         if input.read_byte() == {
         case .Err(failure);
@@ -356,10 +364,10 @@ rpc_hex_unit :: (text: str, at: ssize) -> ssize {
 
 // Editors serialize JavaScript strings, which may hold unpaired UTF-16
 // surrogates. The JSON parser rejects their escapes, which would drop the
-// whole message, so replace each one with U+FFFD. Returns an owned copy,
-// or an empty string when the text needs no change.
+// whole message, so replace each one with U+FFFD. Returns a temporary copy,
+// or "" when the text needs no change.
 rpc_repair_surrogates :: (text: str) -> str {
-    out: String_Builder;
+    out := temp_builder();
     copied: ssize = 0;
     quoted := false;
     cursor: ssize = 0;
@@ -394,12 +402,9 @@ rpc_repair_surrogates :: (text: str) -> str {
         cursor += 6;
         copied = cursor;
     }
-    if copied == 0 {
-        unchanged: str;
-        return unchanged;
-    }
+    if copied == 0 return "";
     out.write_string(text[copied..]);
-    return out.into_string();
+    return out.into_temporary_string();
 }
 
 // Content-Type parameters are ASCII and case insensitive. LSP also

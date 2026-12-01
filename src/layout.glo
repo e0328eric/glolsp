@@ -174,6 +174,8 @@
     return "\n";
 }
 
+/// Lays out `source`. The result is temporary, or `source` itself when the text
+/// does not tokenize or the layout would change its tokens.
 #public layout_format :: (
     source: str,
     tab_size: ssize = 4,
@@ -181,13 +183,12 @@
 ) -> str {
     scanned := tokenize_language(source);
     defer destroy_language(&scanned);
-    if scanned.diagnostics.count > 0 return source.clone();
+    if scanned.diagnostics.count > 0 return source;
     state: Layout_State = .{ .tab_size = tab_size, .insert_spaces = insert_spaces };
     defer state.open.free();
     if state.tab_size < 1 || state.tab_size > 16 state.tab_size = 4;
     state.newline = layout_line_ending(source);
-    out: String_Builder;
-    defer out.free();
+    out := temp_builder();
     // Keep a byte order mark; the lexer reports it as no token.
     if source.count >= 3 && source[0] == 16#EF && source[1] == 16#BB && source[2] == 16#BF
         out.write_string(source[0..3]);
@@ -345,12 +346,11 @@
     formatted := out.to_string();
     verified := tokenize_language(formatted);
     defer destroy_language(&verified);
-    if verified.diagnostics.count > 0 || verified.tokens.count != scanned.tokens.count return
-    source.clone();
+    if verified.diagnostics.count > 0 || verified.tokens.count != scanned.tokens.count return source;
     for i: 0..verified.tokens.count {
         a := scanned.tokens[i];
         b := verified.tokens[i];
-        if source[a.start..a.end] != formatted[b.start..b.end] return source.clone();
+        if source[a.start..a.end] != formatted[b.start..b.end] return source;
         if i == 0 continue;
         // Spacing changes the meaning of `?` and user-defined operators.
         before_a := scanned.tokens[i - 1];
@@ -361,9 +361,9 @@
                 source[before_a.start..before_a.end]
             )
         ) &&
-            (before_a.end == a.start) != (before_b.end == b.start) return source.clone();
+            (before_a.end == a.start) != (before_b.end == b.start) return source;
     }
-    return value_take(&out).into_string();
+    return out.into_temporary_string();
 }
 
 #public layout_write_edits :: (
@@ -373,7 +373,6 @@
     insert_spaces: bool = true,
 ) {
     formatted := layout_format(source, tab_size, insert_spaces);
-    defer formatted.free();
     out.write_byte(#char "[");
     if formatted != source {
         out.write_string("{\"range\":");

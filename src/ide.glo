@@ -69,8 +69,7 @@
     if token_index >= 0 && syntax.language.tokens[token_index].end == offset
         at = syntax.language.tokens[token_index].start;
     symbol := workspace.files[id.file].syntax.symbols[id.symbol];
-    signature: String_Builder;
-    defer signature.free();
+    signature := temp_builder();
     if symbol.type_node < 0 && symbol.kind == 13 {
         signature.write_string(symbol.name);
         signature.write_string(": ");
@@ -580,10 +579,7 @@ ide_write_outline_symbol :: (
         if offset < start || offset > end continue;
         // `#export "Module"` names a module like `#import`; only `#load` takes a file.
         paths := workspace_complete_import(workspace, file, source[start..offset], dependency.load);
-        defer {
-            for path: paths.paths.view() path.free();
-            paths.paths.free();
-        }
+        defer paths.paths.free();
         if paths.incomplete out.write_string("{\"isIncomplete\":true,\"items\":[");
         else out.write_string("{\"isIncomplete\":false,\"items\":[");
         count: ssize = 0;
@@ -598,8 +594,7 @@ ide_write_outline_symbol :: (
                 kind = 19;
                 detail = "Directory";
             }
-            escaped: String_Builder;
-            defer escaped.free();
+            escaped := temp_builder();
             if needs_space escaped.write_byte(#char " ");
             if !quoted escaped.write_byte(#char "\"");
             for byte: path.bytes() {
@@ -717,8 +712,7 @@ ide_write_outline_symbol :: (
         if !ide_valid_symbol(workspace, id) continue;
         symbol := workspace.files[id.file].syntax.symbols[id.symbol];
         if !symbol.name.starts_with(prefix) continue;
-        detail: String_Builder;
-        defer detail.free();
+        detail := temp_builder();
         detail.write_string(symbol.name);
         detail.write_string(": ");
         fact := workspace_compiler_fact(workspace, id.file, symbol.selection_start, 1);
@@ -837,8 +831,7 @@ ide_write_outline_symbol :: (
         ty := analysis_type(workspace, .{ .file = file, .symbol = i });
         fact := workspace_compiler_fact(workspace, file, symbol.selection_start, 1);
         if ty <= 0 && fact.type_name.count == 0 continue;
-        label: String_Builder;
-        defer label.free();
+        label := temp_builder();
         label.write_string(": ");
         if fact.type_name.count > 0 label.write_string(fact.type_name);
         else analysis_write_type(&label, workspace, ty);
@@ -1068,33 +1061,31 @@ ide_write_outline_symbol :: (
 }
 
 // How `file` imports `target`: by module name for the standard library and
-// import paths, otherwise by a path relative to `file`.
+// module paths, otherwise by a path relative to `file`. The name is temporary.
 #public ide_import_name :: (workspace: *Workspace, file: ssize, target: ssize) -> ?str {
     if ide_path_less(workspace, target) return null;
     path := workspace.files[target].path;
-    for i: 0..1 + workspace.import_paths.count {
+    for i: 0..workspace_named_root_count(workspace) {
         root := workspace_module_root(workspace, i);
         if root.count == 0 || !path_lexically_contains(root, path) continue;
         // Only a module's entry file is importable by name; files it loads are not.
-        if path_lexically_relative(path, root) == {
+        if path_lexically_relative(path, root, .allocator = context.temp_allocator) == {
         case .Err;
             return null;
         case .Ok(relative);
-            defer relative.free();
             name: str = relative;
             if name.ends_with("/module.glo") name = name.substring(0, name.count - 11);
             else if name.ends_with(".glo") name = name.substring(0, name.count - 4);
             else return null;
             found, conflict := workspace_find_module(workspace, name);
-            defer found.free();
             if conflict || found != path return null;
-            return ?name.clone();
+            return ?name;
         }
     }
     // A relative import from an untitled buffer would resolve in the temporary directory.
     if ide_path_less(workspace, file) return null;
     base := path_dirname(workspace.files[file].path);
-    if path_lexically_relative(path, base) == {
+    if path_lexically_relative(path, base, .allocator = context.temp_allocator) == {
     case .Ok(relative);
         return ?relative;
     case .Err;
@@ -1157,9 +1148,7 @@ ide_write_outline_symbol :: (
             for symbol: workspace.files[target].syntax.symbols.view() {
                 if symbol.scope != 0 || !symbol.is_public || symbol.name != misspelled continue;
                 if #pattern ?path = ide_import_name(workspace, file, owner) {
-                    defer path.free();
-                    insertion: String_Builder;
-                    defer insertion.free();
+                    insertion := temp_builder();
                     insertion.write_string("#import ");
                     write_json_string(&insertion, path);
                     insertion.write_string(";\n");

@@ -35,7 +35,6 @@
     \\    "inlayHintProvider":true,"selectionRangeProvider":true,
     \\    "documentLinkProvider":{},"documentFormattingProvider":true,
     \\    "codeActionProvider":{"codeActionKinds":["quickfix"]},
-    \\    "diagnosticProvider":{"interFileDependencies":true,"workspaceDiagnostics":false},
     \\    "workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}},
     \\    "semanticTokensProvider":{
     \\        "legend":{
@@ -47,6 +46,21 @@
     \\},"serverInfo":{"name":"glolsp","version":"0.4.0"}}
 ;
 
+// Offered only to clients that pull diagnostics and accept refresh requests.
+DIAGNOSTIC_PROVIDER ::
+    "\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false},";
+
+/// The initialize result, which offers pull diagnostics when `pull` is set.
+#public server_initialize_result :: (pull: bool) -> str {
+    if !pull return INITIALIZE_RESULT;
+    prefix :: "{\"capabilities\":{";
+    out := temp_builder();
+    out.write_string(prefix);
+    out.write_string(DIAGNOSTIC_PROVIDER);
+    out.write_string(INITIALIZE_RESULT[prefix.count..]);
+    return out.to_string();
+}
+
 #public Server :: struct {
     workspace: Workspace;
     initialized: bool;
@@ -55,6 +69,9 @@
     folding_line_only: bool;
     scan_roots: bool;
     register_watchers: bool;
+    // Clients keep pushed and pulled diagnostics apart, so each gets one kind:
+    // pulled with refresh requests when it supports both, otherwise pushed.
+    pull_diagnostics: bool;
     refresh_semantic_tokens: bool;
     refresh_inlay_hints: bool;
     refresh_id: ssize;
@@ -107,8 +124,8 @@
 }
 
 server_publish_uri :: (server: *Server, output: *File, index: ssize, uri: str, clear: bool) {
-    out: String_Builder;
-    defer out.free();
+    if server.pull_diagnostics return;
+    out := temp_builder();
     out.write_string("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",");
     out.write_string("\"params\":{\"uri\":");
     write_json_string(&out, uri);
@@ -144,12 +161,15 @@ server_publish_ready :: (server: *Server, output: *File) {
 }
 
 server_refresh_analysis :: (server: *Server, output: *File) {
-    for method: .["workspace/semanticTokens/refresh", "workspace/inlayHint/refresh"] {
+    for method: .[
+        "workspace/semanticTokens/refresh", "workspace/inlayHint/refresh",
+        "workspace/diagnostic/refresh"
+    ] {
         if method == "workspace/semanticTokens/refresh" && !server.refresh_semantic_tokens continue;
         if method == "workspace/inlayHint/refresh" && !server.refresh_inlay_hints continue;
+        if method == "workspace/diagnostic/refresh" && !server.pull_diagnostics continue;
         server.refresh_id += 1;
-        out: String_Builder;
-        defer out.free();
+        out := temp_builder();
         out.write_string("{\"jsonrpc\":\"2.0\",\"id\":\"glolsp-refresh-");
         write_json_integer(&out, server.refresh_id);
         out.write_string("\",\"method\":");
@@ -188,13 +208,13 @@ server_start_analysis :: (server: *Server, output: *File) {
     if #pattern .Ok = jobs.send(input) {
         server.compiler_busy = true;
     } else {
+        // Holds only a literal, so there is nothing to free.
         failed: Compiler_Result = .{
             .file = index,
             .epoch = epoch,
             .version = version,
-            .error = "Compiler worker is unavailable".clone(),
+            .error = "Compiler worker is unavailable",
         };
-        defer failed.free();
         _ = compiler_accept(&server.workspace, &failed);
         server.workspace.files[index].compiler_requested = false;
         server_publish_ready(server, output);
@@ -257,7 +277,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     step_limit := json_integer(json_field(options, "comptimeStepLimit"), 16777216);
     if step_limit >= 0 server.workspace.compiler_step_limit = cast(u64) step_limit;
     if json_is_text(json_field(options, "stdPath"))
-        workspace_set_std_path(&server.workspace, json_text(json_field(options, "stdPath")));
+        workspace_override_std_path(&server.workspace, json_text(json_field(options, "stdPath")));
     // Index open files and imports immediately. Scanning an entire checkout is
     // opt-in because synchronous discovery blocks diagnostics and editor requests.
     server.scan_roots = json_boolean(json_field(options, "scanWorkspace"), false);
@@ -288,9 +308,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     if !server.scan_roots return;
     count := server.workspace.roots.count;
     for i: 0..count {
-        uri := workspace_path_to_uri(server.workspace.roots[i]);
-        defer uri.free();
-        workspace_scan_root(&server.workspace, uri);
+        workspace_scan_root(&server.workspace, workspace_path_to_uri(server.workspace.roots[i]));
     }
 }
 
@@ -303,7 +321,8 @@ server_start_analysis :: (server: *Server, output: *File) {
                 \\{"jsonrpc":"2.0","id":"glolsp-watch","method":"client/registerCapability",
                 \\"params":{"registrations":[{"id":"glolsp-glo-files",
                 \\"method":"workspace/didChangeWatchedFiles","registerOptions":{
-                \\"watchers":[{"globPattern":"**/*.glo","kind":7}]}}]}}
+                \\"watchers":[{"globPattern":"**/*.glo","kind":7},
+                \\{"globPattern":"**/glofmt.toml","kind":7}]}}]}}
             ;
             _ := rpc_send(output, registration);
         }
@@ -329,8 +348,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     case "textDocument/didSave";
         server_publish_open(server, output);
     case "$/cancelRequest";
-        encoded: String_Builder;
-        defer encoded.free();
+        encoded := temp_builder();
         write_json_value(&encoded, json_field(params, "id"));
         for i: 0..server.pending_requests.count {
             if server.pending_requests[i].id == encoded.to_string()
@@ -341,10 +359,14 @@ server_start_analysis :: (server: *Server, output: *File) {
             // Watch notifications may also name data read by compile-time code.
             // Invalidate and resolve imports once for the whole batch.
             if changes.*.count > 0 workspace_invalidate_compiler(&server.workspace);
+            projects := false;
             for i: 0..changes.*.count {
                 item: ?*Json = ?&changes.*[i];
-                workspace_watch_file(&server.workspace, json_text(json_field(item, "uri")));
+                uri := json_text(json_field(item, "uri"));
+                if workspace_project_file(uri) projects = true;
+                else workspace_watch_file(&server.workspace, uri);
             }
+            if projects workspace_reload_projects(&server.workspace);
             if changes.*.count > 0 workspace_refresh_imports(&server.workspace);
             server_publish_open(server, output);
         }
@@ -461,8 +483,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     if method == "textDocument/references" || method == "textDocument/rename"
         analyze_workspace(workspace);
     else if !server_method_syntactic(method) analyze_document(workspace, file);
-    out: String_Builder;
-    defer out.free();
+    out := temp_builder();
     source := workspace.files[file].source;
     if method == {
     case "textDocument/documentSymbol";
@@ -726,7 +747,10 @@ server_flush_pending :: (server: *Server, output: *File) {
             );
         server.folding_line_only =
             json_boolean(json_field(json_field(text, "foldingRange"), "lineFoldingOnly"));
-        _ := rpc_response(output, id, INITIALIZE_RESULT);
+        server.pull_diagnostics = json_is_object(json_field(text, "diagnostic")) && json_boolean(
+            json_field(json_field(workspace_capabilities, "diagnostics"), "refreshSupport")
+        );
+        _ := rpc_response(output, id, server_initialize_result(server.pull_diagnostics));
         return 0;
     }
     if method == "shutdown" && request {
@@ -752,8 +776,7 @@ server_flush_pending :: (server: *Server, output: *File) {
             return 0;
         }
         analyze_workspace(&server.workspace);
-        out: String_Builder;
-        defer out.free();
+        out := temp_builder();
         out.write_byte(#char "[");
         count: ssize = 0;
         for file: 0..server.workspace.files.count {
@@ -897,7 +920,6 @@ server_flush_pending :: (server: *Server, output: *File) {
                 continue;
             }
             repaired := rpc_repair_surrogates(frame.body);
-            defer repaired.free();
             body := frame.body;
             if repaired.count > 0 body = repaired;
             if json_parse_document(body) == {

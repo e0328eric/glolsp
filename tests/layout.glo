@@ -5,7 +5,6 @@
 main :: () {
     source := "main :: () {value:=1;\nother:=value;}";
     formatted := layout_format(source);
-    defer formatted.free();
     #assert formatted == #string
         \\main :: () {
         \\    value := 1;
@@ -14,10 +13,8 @@ main :: () {
         \\
     ;
     again := layout_format(formatted);
-    defer again.free();
     #assert again == formatted;
     tabs := layout_format(source, 4, false);
-    defer tabs.free();
     #assert tabs.contains("\n\tvalue");
     text := #string
         \\main :: () {
@@ -30,7 +27,6 @@ main :: () {
         \\}
     ;
     literals := layout_format(text);
-    defer literals.free();
     #assert literals.contains("\"{ ; // not code }\"");
     #assert literals.contains("/* outer /* inner */ comment */");
     current := #string
@@ -40,15 +36,12 @@ main :: () {
         \\}
     ;
     current_layout := layout_format(current);
-    defer current_layout.free();
     #assert current_layout.contains("#matrix .[1, 2; 3, 4]");
     #assert current_layout.contains("\"{0:x} {{literal}} 100% {:c}\"");
     current_again := layout_format(current_layout);
-    defer current_again.free();
     #assert current_again == current_layout;
     malformed := "main :: () { /* never closed";
     unchanged := layout_format(malformed);
-    defer unchanged.free();
     #assert malformed == unchanged;
     check_spacing();
     check_one_line();
@@ -57,11 +50,9 @@ main :: () {
 
 formats_to :: (source: str, expected: str) {
     formatted := layout_format(source);
-    defer formatted.free();
     if formatted != expected print("formatted:\n{}\nexpected:\n{}\n", formatted, expected);
     #assert formatted == expected;
     again := layout_format(formatted);
-    defer again.free();
     #assert again == formatted;
 }
 

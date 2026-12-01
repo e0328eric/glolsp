@@ -5,6 +5,7 @@
 #import "protocol.glo";
 #import "positions.glo";
 #import "String_Builder";
+#import "Format";
 #import "Serialization/Core";
 #import "Container/Hash";
 #import "Container/HashSet";
@@ -113,9 +114,8 @@ compiler_related :: (
     uri: str;
     if file >= 0 {
         source = workspace.files[file].source;
-        uri = workspace.files[file].uri.clone();
+        uri = workspace.files[file].uri;
     } else uri = workspace_file_uri(workspace, path);
-    defer uri.free();
     write_json_string(out, uri);
     out.write_string(",\"range\":");
     compiler_range(out, json_field(location, "range"), source, compiler_lone_cr(source));
@@ -151,7 +151,6 @@ compiler_symbol :: (workspace: *Workspace, location: ?*Json) -> Symbol_Id {
 // workspace. Its old facts and edges were cleared when the epoch changed.
 compiler_generated_slot :: (workspace: *Workspace, path: str, apply: ssize) -> ssize {
     uri := workspace_file_uri(workspace, path);
-    defer uri.free();
     for i: 0..workspace.files.count {
         file := &workspace.files[i];
         if !file.generated || file.open || file.generated_apply == apply ||
@@ -369,6 +368,7 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
         .step_limit = workspace.compiler_step_limit,
     };
     for path: workspace.import_paths.view() input.module_paths.push(path.clone());
+    for path: workspace.project_paths.view() input.module_paths.push(path.clone());
     if workspace.roots_as_module_paths
     for path: workspace.roots.view() input.module_paths.push(path.clone());
     for file: workspace.files.view() {
@@ -469,6 +469,13 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
     defer completed.free();
     _ = compiler_accept(workspace, &completed);
 }
+// libglosso is only a frontend, so it fails compile-time calls that need the
+// code-generation driver, such as `compile_file` in a build script. The editor
+// never runs those builds; the failure is not a problem in the source.
+#public compiler_driver_only :: (message: str) -> bool {
+    return message.contains("requires a Glosso code-generation driver");
+}
+
 #public compiler_write_diagnostics :: (out: *String_Builder, workspace: *Workspace, index: ssize) {
     file := &workspace.files[index];
     if file.compiler_error.count > 0 {
@@ -482,16 +489,19 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
     document := &file.compiler_document;
     lone_cr := compiler_lone_cr(file.source);
     out.write_byte(91);
+    written: ssize = 0;
     if #pattern ?diagnostics = json_array(json_field(?&document.root, "diagnostics")) {
         for i: 0..diagnostics.*.count {
             item: ?*Json = ?&diagnostics.*[i];
+            message := json_text(json_field(item, "message"));
+            if compiler_driver_only(message) continue;
             location := json_field(item, "location");
             origin := json_text(json_field(location, "file"));
             range := json_field(location, "range");
             foreign_file := origin.count > 0 && origin != json_text(
                 json_field(?&document.root, "file")
             );
-            if i > 0 out.write_byte(44);
+            if written > 0 out.write_byte(44);
             out.write_string("{\"range\":");
             if foreign_file compiler_range(out, null);
             else compiler_range(out, range, file.source, lone_cr);
@@ -503,11 +513,9 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
             }
             write_json_integer(out, severity);
             out.write_string(",\"message\":");
-            message: String_Builder;
-            defer message.free();
-            message.write_string(json_text(json_field(item, "message")));
-            if i == 0 message.write_string(file.compiler_output);
-            write_json_string(out, message.to_string());
+            if written == 0 && file.compiler_output.count > 0
+                message = tprint("{}{}", message, file.compiler_output);
+            write_json_string(out, message);
             out.write_string(",\"relatedInformation\":[");
             related: ssize = 0;
             if foreign_file {
@@ -525,6 +533,7 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
                 }
             }
             out.write_string("]}");
+            written += 1;
         }
     }
     out.write_byte(93);

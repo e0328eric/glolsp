@@ -1,4 +1,4 @@
-//! User configuration uses Glosso's platform directory and TOML APIs.
+//! User and project configuration through Glosso's platform directory and TOML APIs.
 #import "File_System/Directory";
 #import "File_System/File";
 #import "File_System/Path";
@@ -9,24 +9,26 @@
 #import "Format";
 #import "Os";
 
+// Every path below is temporary: it lives until the server's next event and is
+// never freed. The workspace copies the std path it keeps.
+
 #public config_file_path :: () -> str {
-    if #pattern ?directory = get_config_dir() {
-        defer directory.free();
-        base := directory.to_string();
-        defer base.free();
-        return path_join(base, "glolsp/config.toml");
-    }
-    return "".clone();
+    #push_allocator(context.temp_allocator);
+    if #pattern ?directory = get_config_dir()
+        return path_join(directory.to_string(), "glolsp/config.toml");
+    return "";
 }
 
 #public config_default_std_path :: () -> str {
-    if #pattern ?directory = get_home_dir() {
-        defer directory.free();
-        base := directory.to_string();
-        defer base.free();
-        return path_join(base, ".local/glosso/std");
+    #push_allocator(context.temp_allocator);
+    #if OUT.os == .Windows {
+        if #pattern ?directory = get_config_dir()
+            return path_join(directory.to_string(), "glosso/std");
+    } else {
+        if #pattern ?directory = get_home_dir()
+            return path_join(directory.to_string(), ".local/glosso/std");
     }
-    return "".clone();
+    return "";
 }
 
 config_report :: (path: str, message: str) {
@@ -34,19 +36,14 @@ config_report :: (path: str, message: str) {
     _ = output.write(tprint("glolsp: {}: {}\n", path, message));
 }
 
-config_resolve_compiler :: (value: str, file: str) -> str {
-    path := value.clone();
-    defer path.free();
+// Expands `~/`, bases a relative path on the configuration file's directory,
+// and resolves symbolic links.
+config_resolve_path :: (value: str, file: str) -> str {
+    #push_allocator(context.temp_allocator);
+    path := value;
     if value.starts_with("~/") || value.starts_with("~\\") {
-        if #pattern ?directory = get_home_dir() {
-            defer directory.free();
-            base := directory.to_string();
-            defer base.free();
-            path.free();
-            path = path_join(base, value[2..]);
-        }
+        if #pattern ?directory = get_home_dir() path = path_join(directory.to_string(), value[2..]);
     } else if !path_is_absolute(path) {
-        path.free();
         path = path_join(path_dirname(file), value);
     }
     // In particular, ~/.local/bin/glosso may link to another installation.
@@ -59,57 +56,117 @@ config_resolve_compiler :: (value: str, file: str) -> str {
 }
 
 config_compiler_std_path :: (compiler: str) -> str {
+    #push_allocator(context.temp_allocator);
     directory := path_dirname(compiler);
     prefix := path_dirname(directory);
     installed := path_join(prefix, "std");
     if is_directory(installed).unwrap_or(false) return installed;
     // Installed: <prefix>/bin/glosso. Development: <checkout>/build/bin/glosso.
-    if path_basename(directory) == "bin" && path_basename(prefix) == "build" {
-        installed.free();
+    if path_basename(directory) == "bin" && path_basename(prefix) == "build"
         return path_join(path_dirname(prefix), "std");
-    }
     return installed;
 }
 
-/// Returns an owned std path, or empty when no usable compiler override exists.
-#public config_std_path :: () -> str {
-    file := config_file_path();
-    defer file.free();
-    if file.count == 0 return "".clone();
+// Parses `file` into temporary storage. A missing file is no error; other
+// failures are reported and leave the file's settings unset.
+config_read :: (file: str, document: *Serialization_Document) -> bool {
+    #push_allocator(context.temp_allocator);
     source: str;
     if read_file_up_to(file, 1024 * 1024 + 1) == {
     case .Err(failure);
         if failure.kind != .Not_Found config_report(file, "could not read configuration");
-        return "".clone();
+        return false;
     case .Ok(contents);
         source = contents;
     }
-    defer source.free();
     if source.count > 1024 * 1024 {
         config_report(file, "configuration exceeds 1 MiB");
-        return "".clone();
+        return false;
     }
     if Serialization_Document.toml_document_from_string(source) == {
     case .Err(failure);
         config_report(file, tprint("invalid TOML at byte {}: {}", failure.offset, failure.message));
-    case .Ok(document);
-        defer document.destroy();
-        if #pattern ?field = document.root.field_value("compiler_path") {
-            if #partial field.* == {
-            case .text(value);
-                if value.count > 0 && !path_has_nul(value) {
-                    compiler := config_resolve_compiler(value, file);
-                    defer compiler.free();
-                    if !is_regular_file(compiler).unwrap_or(false)
-                        config_report(
-                            file,
-                            tprint("compiler_path does not name a file: {}", compiler)
-                        );
-                    return config_compiler_std_path(compiler);
-                }
-            }
-            config_report(file, "compiler_path must be a nonempty path string without NUL bytes");
+        return false;
+    case .Ok(parsed);
+        document.* = parsed;
+    }
+    return true;
+}
+
+// The resolved path a string setting names, or "" after reporting a bad value.
+config_path_field :: (field: *Serialization_Value, file: str, name: str) -> str {
+    if #partial field.* == {
+    case .text(value);
+        if value.count > 0 && !path_has_nul(value) return config_resolve_path(value, file);
+    }
+    config_report(file, tprint("{} must be a nonempty path string without NUL bytes", name));
+    return "";
+}
+
+// The std path of the installation that a `compiler_path` setting names.
+config_compiler_field :: (field: *Serialization_Value, file: str) -> str {
+    compiler := config_path_field(field, file, "compiler_path");
+    if compiler.count == 0 return "";
+    if !is_regular_file(compiler).unwrap_or(false)
+        config_report(file, tprint("compiler_path does not name a file: {}", compiler));
+    return config_compiler_std_path(compiler);
+}
+
+/// The std path of the installation `compiler_path` names, or "" when no
+/// usable compiler override exists.
+#public config_std_path :: () -> str {
+    file := config_file_path();
+    if file.count == 0 return "";
+    document: Serialization_Document;
+    if !config_read(file, &document) return "";
+    if #pattern ?field = document.root.field_value("compiler_path")
+        return config_compiler_field(field, file);
+    return "";
+}
+
+/// The project configuration file the server reads at each workspace root.
+#public CONFIG_PROJECT_FILE :: "glofmt.toml";
+
+/// Settings from a project's `glofmt.toml`, resolved against its directory.
+/// `std_path` is "" unless the file sets `std_path` or `compiler_path`.
+#public Config_Project :: struct {
+    std_path: str;
+    module_paths: [..]str;
+}
+
+config_project_module :: (project: *Config_Project, field: *Serialization_Value, file: str) {
+    path := config_path_field(field, file, "module_path");
+    if path.count == 0 return;
+    if !is_directory(path).unwrap_or(false)
+        config_report(file, tprint("module_path does not name a directory: {}", path));
+    project.module_paths.push(path);
+}
+
+/// The settings of `<root>/glofmt.toml`; empty when the file is missing or invalid.
+#public config_project :: (root: str) -> Config_Project {
+    #push_allocator(context.temp_allocator);
+    project: Config_Project;
+    file := path_join(root, CONFIG_PROJECT_FILE);
+    document: Serialization_Document;
+    if !config_read(file, &document) return project;
+    // `std_path` names the library itself, so it wins over `compiler_path`.
+    if document.root.field_value("std_path") == {
+    case ?field;
+        project.std_path = config_path_field(field, file, "std_path");
+        if project.std_path.count > 0 && !is_directory(project.std_path).unwrap_or(false)
+            config_report(file, tprint("std_path does not name a directory: {}", project.std_path));
+    case null;
+        if #pattern ?field = document.root.field_value("compiler_path")
+            project.std_path = config_compiler_field(field, file);
+    }
+    // A single path or an array of paths, searched in order.
+    if #pattern ?field = document.root.field_value("module_path") {
+        if field.* == {
+        case .sequence(*values);
+            for i: 0..values.*.count config_project_module(&project, &values.*[i], file);
+        else;
+            config_project_module(&project, field, file);
         }
     }
-    return "".clone();
+    return project;
 }

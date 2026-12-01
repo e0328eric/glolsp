@@ -77,6 +77,9 @@ earlier process exited with a dynamic-library loading error.
   position past the end of a line means the end of that line, and a line past
   the last one means the end of the document.
 - Push/pull compiler diagnostics, in-memory import overlays, and related locations.
+  Clients that support pull diagnostics and `workspace/diagnostic/refresh` get
+  pulled diagnostics only, with a refresh after each check; other clients get
+  pushed diagnostics only, so no editor shows a diagnostic twice.
 - Completion, hover, definition, type definition, references, highlights, and rename.
 - Document/workspace symbols, folding, semantic highlighting, and signature help.
 - Inlay hints, selection ranges, import links, spelling/import quick fixes.
@@ -177,9 +180,31 @@ Use these `initializationOptions`:
 }
 ```
 
-Standard-library precedence is `stdPath`, `GLOSSO_STD`, the installation selected
-by `compiler_path` in `config.toml`, then `$HOME/.local/glosso/std` (the standard
-library's home-directory query supplies the platform equivalent on Windows).
+A project can carry its own settings in `glofmt.toml` at a workspace root:
+
+```toml
+std_path = "../glosso/std"              # or compiler_path = "../glosso/build/bin/glosso"
+module_path = ["."]                     # a string or an array of strings
+```
+
+`module_path` adds `#import` search directories, like `add_module_path` in a
+build script or `--module-path` on the command line. They are searched after
+`importPaths` and before the workspace roots of `rootsAsModulePaths`, and import
+completion, links and quick fixes use them too. `std_path` names a standard
+library directly; `compiler_path` selects an installation's library as in
+`config.toml`, and `std_path` wins when both are set. Paths follow the
+`config.toml` rules, based on the directory of `glofmt.toml`. Each workspace
+folder contributes its module paths in folder order, and the first folder that
+selects a library supplies it. The file is reread when workspace folders change
+and when the client reports a change to it (the server registers a
+`**/glofmt.toml` watcher when the client allows dynamic registration); otherwise
+restart the client. Arrays must be written on one line. Malformed settings are
+reported on stderr and ignored; paths that do not exist are reported but kept.
+
+Standard-library precedence is `stdPath`, `GLOSSO_STD`, the project's
+`glofmt.toml`, the installation selected by `compiler_path` in `config.toml`,
+then `$HOME/.local/glosso/std` (the standard library's home-directory query
+supplies the platform equivalent on Windows).
 Import completion and compiler diagnostics use this same directory.
 The instruction limit applies per compile-time interpreter invocation; zero
 means unlimited. Normal compiler I/O is captured inside libglosso so a Glosso
@@ -195,8 +220,9 @@ captured stdout and stderr in its first diagnostic, limited to 16 KiB per stream
 Native C builds and Bindgen use the SDK beside the selected standard library.
 Compilation has the same host I/O/FFI semantics as the compiler; it is not a
 sandbox, and native calls are not interrupted by the instruction budget.
-Nested native-driver build operations are outside the frontend library's scope
-and report diagnostics.
+Nested builds, such as `compile_file` in a build script's `#comptime`, need the
+code-generation driver and are not run: compile-time evaluation stops at the
+call, and libglosso's refusal is not reported as a diagnostic.
 
 Analysis uses the compiler's program roots: project functions are checked even
 when unused, and imported standard-library bodies are checked on demand.

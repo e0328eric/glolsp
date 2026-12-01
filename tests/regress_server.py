@@ -279,6 +279,60 @@ class RegressServer(unittest.TestCase):
         self.assertEqual(positional.returncode, 1)
         self.assertIn(b"unsupported argument", positional.stderr)
 
+    # A build script's nested build needs the code-generation driver, which the
+    # editor never runs; libglosso's refusal is not an error in the script.
+    def test_build_script_compile_file_is_not_reported(self):
+        (self.root / "target.glo").write_text("main::(){}\n")
+        uri = self.uri("first.glo")
+        source = '''#import "Compiler";
+#comptime {
+    profile := Build_Profile.create("target");
+    if compile_file("target.glo", profile) == {
+    case .Ok;
+    case .Err(error);
+        exit(error.status);
+    }
+}
+answer::()->s32{return missing;}
+'''
+        self.client.open(uri, source)
+        messages = [d["message"] for d in self.client.diagnostics(uri, 1)]
+        self.assertEqual(messages, ["unbound 'missing'"])
+        self.client.change(uri, [{"text": source.replace("return missing;", "return 1;")}], 2)
+        self.assertEqual(self.client.diagnostics(uri, 2), [])
+
+    # Clients keep pushed and pulled diagnostics apart, so one that pulls and
+    # accepts refresh requests gets pulled diagnostics only.
+    def test_pull_client_is_not_also_pushed_diagnostics(self):
+        self.assertNotIn("diagnosticProvider", self.client.capabilities)
+        client = LspClient()
+        self.addCleanup(client.stop)
+        capabilities = client.request("initialize", {
+            "processId": None, "rootUri": self.root.as_uri(),
+            "capabilities": {"textDocument": {"diagnostic": {}},
+                             "workspace": {"diagnostics": {"refreshSupport": True}}},
+            "initializationOptions": {"scanWorkspace": False},
+        })["capabilities"]
+        self.assertIn("diagnosticProvider", capabilities)
+        client.notify("initialized", {})
+        dependency = "#public value::()->s32{return 1;}\n"
+        (self.root / "dep.glo").write_text(dependency)
+        dep, main = self.uri("dep.glo"), self.uri("main.glo")
+        client.open(dep, dependency)
+        client.open(main, '#import "./dep.glo";\nanswer::()->s32{return value();}\n')
+
+        def pull(uri):
+            return client.request("textDocument/diagnostic", {"textDocument": {"uri": uri}})
+
+        self.assertEqual(pull(main), {"kind": "full", "items": []})
+        client.change(dep, [{"text": dependency.replace("value", "renamed")}], 2)
+        client.wait_for(lambda message: message.get("method") == "workspace/diagnostic/refresh", 60)
+        errors = [item["message"] for item in pull(main)["items"]]
+        self.assertTrue(any("value" in message for message in errors), errors)
+        pushed = [message for message in client.pending
+                  if message.get("method") == "textDocument/publishDiagnostics"]
+        self.assertEqual(pushed, [])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
