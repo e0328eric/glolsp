@@ -343,8 +343,11 @@ class AnalysisRegressions(unittest.TestCase):
         return [action["title"] for action in actions]
 
     def open_importing_module(self):
-        self.write("module.glo", '#insert "#public generated_fn :: () -> s32 { return 1; }";\n'
-                                 '#public plain_fn :: () -> s32 { return 2; }\n')
+        self.write("module.glo", '#insert "#enable(public); generated_fn :: () -> s32 { return 1; }";\n'
+                                 '\n'
+                                 '#enable(public);\n'
+                                 '\n'
+                                 'plain_fn :: () -> s32 { return 2; }\n')
         return self.open("first.glo", '#import "./module.glo";\n#import "Io";\n'
                          'main :: () -> s32 { print("x"); return generated_fn() + plain_fn(); }\n')
 
@@ -374,7 +377,7 @@ class AnalysisRegressions(unittest.TestCase):
         self.assertIn("Import 'print' from 'Io'", titles)
         self.assertFalse(any("plain_fn" in title for title in titles), titles)
         declared = "untitled:Untitled-2"
-        self.client.open(declared, "#public scratch_fn :: () -> s32 { return 3; }\n")
+        self.client.open(declared, "#enable(public);\n\nscratch_fn :: () -> s32 { return 3; }\n")
         self.client.diagnostics(declared, 1)
         uri = self.open("third.glo", "main :: () -> s32 { return scratch_fn(); }\n")
         titles = self.quick_fix_titles(uri)

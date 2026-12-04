@@ -7,7 +7,7 @@
 #import "File_System/File";
 #import "File_System/Types";
 
-#public {
+#enable(public);
 
 Json :: Serialization_Value;
 // JSON escaping can double a document, so stay well above the 16 MiB
@@ -482,6 +482,4 @@ ascii_equal_fold :: (left: str, right: str) -> bool {
         if a != b return false;
     }
     return true;
-}
-
 }

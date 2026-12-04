@@ -14,7 +14,7 @@
 #import "Memory/Ownership";
 #import "Typeclass";
 
-#public {
+#enable(public);
 
 Compiler_Source :: struct {
     path: str;
@@ -42,8 +42,6 @@ Compiler_Result :: struct {
     output: str;
 }
 
-}
-
 Compiler_Input ::: instance Freeable {
     free :: (input: *#Self_Type) {
         input.path.free();
@@ -64,6 +62,8 @@ Compiler_Result ::: instance Freeable {
         completed.output.free();
     }
 }
+
+#disable(public);
 
 // libglosso breaks lines only at LF. LSP also breaks them at a lone CR, so
 // such sources are positioned from the byte offset instead.
@@ -229,7 +229,7 @@ compiler_apply :: (workspace: *Workspace, root: ?*Json) {
             }
         }
     }
-    // Visibility may have been inherited from #public around the insertion.
+    // Visibility may have been inherited from the region around the insertion.
     // The generated text alone cannot recover that audience.
     if #pattern ?declarations = json_array(json_field(semantics, "generated_declarations")) {
         for i: 0..declarations.*.count {
@@ -358,7 +358,10 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
     }
     if cursor < captured.count out.write_string("\n[output truncated]");
 }
-#public compiler_input :: (workspace: *const Workspace, index: ssize) -> Compiler_Input {
+
+#enable(public);
+
+compiler_input :: (workspace: *const Workspace, index: ssize) -> Compiler_Input {
     input: Compiler_Input = .{
         .file = index,
         .epoch = workspace.compiler_epoch,
@@ -378,7 +381,7 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
     return input;
 }
 
-#public compiler_run :: (input: *const Compiler_Input) -> Compiler_Result {
+compiler_run :: (input: *const Compiler_Input) -> Compiler_Result {
     completed: Compiler_Result = .{
         .file = input.file,
         .epoch = input.epoch,
@@ -429,7 +432,7 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
     return completed;
 }
 
-#public compiler_accept :: (workspace: *Workspace, completed: *const Compiler_Result) -> bool {
+compiler_accept :: (workspace: *Workspace, completed: *const Compiler_Result) -> bool {
     index := completed.file;
     if completed.epoch != workspace.compiler_epoch || index < 0 || index >= workspace.files.count ||
         !workspace.files[index].active || completed.version != workspace.files[index].version
@@ -460,7 +463,7 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
     return true;
 }
 
-#public compiler_refresh :: (workspace: *Workspace, index: ssize) {
+compiler_refresh :: (workspace: *Workspace, index: ssize) {
     if workspace.files[index].generated ||
         workspace.files[index].compiler_epoch == workspace.compiler_epoch return;
     input := compiler_input(workspace, index);
@@ -472,22 +475,27 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
 // libglosso is only a frontend, so it fails compile-time calls that need the
 // code-generation driver, such as `compile_file` in a build script. The editor
 // never runs those builds; the failure is not a problem in the source.
-#public compiler_driver_only :: (message: str) -> bool {
+compiler_driver_only :: (message: str) -> bool {
     return message.contains("requires a Glosso code-generation driver");
 }
 // libglosso's C compiler has no code generator either, so a compile-time
 // native C build (`compile_c_archive`, as std Gui and Lua run) fails in the
 // editor although `glosso compile` runs it. Only its captured output says so.
-#public compiler_native_build_refused :: (output: str) -> bool {
+compiler_native_build_refused :: (output: str) -> bool {
     return output.contains("has no code generator back end");
 }
+
+#disable(public);
+
 COMPILER_NATIVE_BUILD_NOTE :: #string,oneline
     \\libglosso cannot compile native C code, so this compile-time build step does
     \\not run in the editor; `glosso compile` runs it. Diagnostics after it may be
     \\missing.
 ;
 
-#public compiler_write_diagnostics :: (out: *String_Builder, workspace: *Workspace, index: ssize) {
+#enable(public);
+
+compiler_write_diagnostics :: (out: *String_Builder, workspace: *Workspace, index: ssize) {
     file := &workspace.files[index];
     if file.compiler_error.count > 0 {
         compiler_failure(out, file.compiler_error);

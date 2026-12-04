@@ -93,7 +93,7 @@ position_index :: (source: str) -> ?*Position_Index {
     return ?entry;
 }
 
-#public {
+#enable(public);
 
 Text_Position :: struct {
     line: ssize;
@@ -218,6 +218,4 @@ write_range :: (out: *String_Builder, source: str, start: ssize, end: ssize) {
     out.write_string(",\"end\":");
     write_position(out, position_at(source, end));
     out.write_byte(#char "}");
-}
-
 }

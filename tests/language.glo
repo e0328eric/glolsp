@@ -21,7 +21,9 @@ symbol_named :: (analysis: *const Language_Analysis, name: str) -> ssize {
 main :: () {
     source := #string
         \\// File introduction.
-        \\#public {
+        \\
+        \\#enable(public);
+        \\
         \\/// Describes the answer.
         \\answer :: (value: ssize) -> ssize {
         \\    before := value;
@@ -29,7 +31,9 @@ main :: () {
         \\    before = value;
         \\    return before;
         \\}
-        \\}
+        \\
+        \\#disable(public);
+        \\
         \\Color :: enum { Red; Green :: 5; Blue; }
         \\Point :: struct { x: ssize; y: ssize; }
         \\main :: () {
@@ -72,12 +76,18 @@ main :: () {
 
     methods_source := #string
         \\Thing :: struct { field: ssize; }
-        \\Thing ::: #public {
+        \\
+        \\#enable(public);
+        \\
+        \\Thing ::: {
         \\    /// A method with a borrowed argument.
         \\    read :: (argument: ssize) -> ssize { return argument; }
         \\}
         \\/// A public helper.
-        \\#public helper :: (flag: bool, count: ssize) -> ssize { return count; }
+        \\helper :: (flag: bool, count: ssize) -> ssize { return count; }
+        \\
+        \\#disable(public);
+        \\
         \\invoke :: (callback: (described: ssize) -> ssize) -> ssize { return callback(1); }
         \\main :: () {
         \\    helper(.flag = true, .count = 3);

@@ -457,9 +457,15 @@ main :: () {
         \\pair :: () -> (Point, Child) { point: Point; child: Child; return point, child; }
         \\select :: (value: str) -> Child { result: Child; return result; }
         \\select :: (value: s64) -> Point { return make(); }
-        \\Point ::: #public {
+        \\
+        \\#enable(public);
+        \\
+        \\Point ::: {
         \\    read :: (#self) -> ssize { return #self.x; }
         \\}
+        \\
+        \\#disable(public);
+        \\
         \\main :: () {
         \\    point: Alias = .{ .x = 1, .y = 2 };
         \\    child: Child;
@@ -539,8 +545,13 @@ main :: () {
     #assert workspace.types.count == count;
 
     dependency := #string
-        \\#public Item :: struct { value: ssize; }
-        \\#public create :: () -> Item { return .{ .value = 1 }; }
+        \\#enable(public);
+        \\
+        \\Item :: struct { value: ssize; }
+        \\create :: () -> Item { return .{ .value = 1 }; }
+        \\
+        \\#disable(public);
+        \\
         \\secret :: 1;
     ;
     dep := workspace_open(&workspace, "file:///tmp/glolsp-analysis/dep.glo", dependency, 1);
@@ -587,9 +598,17 @@ main :: () {
     analyze_workspace(&workspace);
     #assert workspace.files[invalid].semantic.diagnostics.count == 5;
     fragment_source := #string
-        \\#public(unit) shared :: 3;
+        \\#enable(public,unit);
+        \\
+        \\shared :: 3;
+        \\
+        \\#disable(public);
+        \\
         \\hidden :: 4;
-        \\Embedded ::: #public {
+        \\
+        \\#enable(public);
+        \\
+        \\Embedded ::: {
         \\    read :: (#self) -> ssize { return #self.value; }
         \\}
     ;
@@ -597,7 +616,13 @@ main :: () {
         fragment_source, 1);
     owner_source := #string
         \\#load,embed "fragment.glo";
-        \\#public(unit) Embedded :: struct { value: ssize; }
+        \\
+        \\#enable(public,unit);
+        \\
+        \\Embedded :: struct { value: ssize; }
+        \\
+        \\#disable(public);
+        \\
         \\main :: () {
         \\    value: Embedded;
         \\    value.read();

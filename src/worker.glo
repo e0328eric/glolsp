@@ -8,7 +8,9 @@
 #import "File_System/File";
 #import "File_System/Types";
 
-#public Server_Event :: union {
+#enable(public);
+
+Server_Event :: union {
     input: Rpc_Frame;
     checked: Compiler_Result;
 }
@@ -24,14 +26,16 @@ Server_Event ::: instance Freeable {
 }
 
 /// The descriptors that carry LSP frames.
-#public Server_Stdio :: struct {
+Server_Stdio :: struct {
     input: File;
     output: File;
 }
 
 // libglosso recurses on deeply nested expressions. The compiler executable
 // runs its frontend on a 256 MiB stack; match it. Untouched pages stay free.
-#public WORKER_COMPILER_STACK :: 256 * 1024 * 1024;
+WORKER_COMPILER_STACK :: 256 * 1024 * 1024;
+
+#disable(public);
 
 Input_Worker :: struct {
     events: ?Channel(Server_Event);
@@ -122,13 +126,15 @@ Compiler_Worker :: struct {
     }
 }
 
+#enable(public);
+
 /// Moves the LSP streams to private, non-inheritable handles. Compile-time
 /// code and its subprocesses share this process's standard streams: reading
 /// stdin would consume frame bytes, and writing stdout would corrupt them.
 /// Afterwards standard input reads /dev/null (NUL on Windows) and standard
 /// output writes to stderr. Without that support the standard streams carry
 /// LSP frames directly.
-#public worker_private_stdio :: () -> Server_Stdio {
+worker_private_stdio :: () -> Server_Stdio {
     stdio: Server_Stdio = .{ .input = File.stdin(), .output = File.stdout() };
     #if OUT.os == .Windows {
         // File handles 0, 1 and 2 resolve through GetStdHandle on each use,
@@ -186,7 +192,7 @@ Compiler_Worker :: struct {
 
 /// Starts a detached thread with a `stack`-byte stack, falling back to the
 /// default stack if the large one is refused.
-#public worker_spawn :: (proc: Thread_Proc, data: *void, stack: usize) -> bool {
+worker_spawn :: (proc: Thread_Proc, data: *void, stack: usize) -> bool {
     #if OUT.os == .Windows {
         // Reserve the whole stack; pages are committed only as they are touched.
         id: u32 = 0;
@@ -228,6 +234,8 @@ Compiler_Worker :: struct {
     }
 }
 
+#disable(public);
+
 worker_read_input :: (raw: *void) -> ?*void #c_call {
     state := cast(*Input_Worker) raw;
     defer delete(state);
@@ -268,7 +276,9 @@ worker_check :: (raw: *void) -> ?*void #c_call {
     return null;
 }
 
-#public worker_start_input :: (events: *const Channel(Server_Event), input: File) -> bool {
+#enable(public);
+
+worker_start_input :: (events: *const Channel(Server_Event), input: File) -> bool {
     #push_allocator(heap_allocator());
     #pattern ?state := new(Input_Worker) else {
         return false;
@@ -285,7 +295,7 @@ worker_check :: (raw: *void) -> ?*void #c_call {
     }
 }
 
-#public worker_start_compiler :: (
+worker_start_compiler :: (
     events: *const Channel(Server_Event),
     jobs: *const Channel(Compiler_Input),
 ) -> bool {

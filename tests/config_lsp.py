@@ -34,7 +34,7 @@ class ConfigurationLsp(unittest.TestCase):
         prefix = self.root / name
         standard = prefix / "std"
         shutil.copytree(self.fixture_std, standard)
-        (standard / "Configured.glo").write_text("#public Marker::struct{}\n")
+        (standard / "Configured.glo").write_text("#enable(public);\n\nMarker::struct{}\n")
         compiler = prefix / ("build/bin/glosso" if development else "bin/glosso")
         compiler.parent.mkdir(parents=True)
         # Only its location is needed: the LSP uses the frontend C ABI.

@@ -21,7 +21,9 @@
 #import "Thread";
 #import "Memory/Ownership";
 
-#public INITIALIZE_RESULT :: #string,oneline
+#enable(public);
+
+INITIALIZE_RESULT :: #string,oneline
     \\{"capabilities":{
     \\    "positionEncoding":"utf-16",
     \\    "textDocumentSync":{"openClose":true,"change":2,"save":{"includeText":false}},
@@ -46,12 +48,16 @@
     \\},"serverInfo":{"name":"glolsp","version":"0.4.0"}}
 ;
 
+#disable(public);
+
 // Offered only to clients that pull diagnostics and accept refresh requests.
 DIAGNOSTIC_PROVIDER ::
     "\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false},";
 
+#enable(public);
+
 /// The initialize result, which offers pull diagnostics when `pull` is set.
-#public server_initialize_result :: (pull: bool) -> str {
+server_initialize_result :: (pull: bool) -> str {
     if !pull return INITIALIZE_RESULT;
     prefix :: "{\"capabilities\":{";
     out := temp_builder();
@@ -61,7 +67,7 @@ DIAGNOSTIC_PROVIDER ::
     return out.to_string();
 }
 
-#public Server :: struct {
+Server :: struct {
     workspace: Workspace;
     initialized: bool;
     shutdown: bool;
@@ -82,7 +88,7 @@ DIAGNOSTIC_PROVIDER ::
     pending_requests: [..]Pending_Request;
 }
 
-#public Pending_Request :: struct {
+Pending_Request :: struct {
     body: str;
     id: str;
     file: ssize;
@@ -90,7 +96,7 @@ DIAGNOSTIC_PROVIDER ::
     cancelled: bool;
 }
 
-#public server_write_diagnostic :: (
+server_write_diagnostic :: (
     out: *String_Builder,
     source: str,
     diagnostic: Language_Diagnostic,
@@ -104,13 +110,13 @@ DIAGNOSTIC_PROVIDER ::
     out.write_byte(#char "}");
 }
 
-#public server_write_diagnostics :: (out: *String_Builder, workspace: *Workspace, index: ssize) {
+server_write_diagnostics :: (out: *String_Builder, workspace: *Workspace, index: ssize) {
     compiler_write_diagnostics(out, workspace, index);
 }
 
 /// Publishes to `uri` when given; otherwise to every editor URI that has the
 /// file open, so each alias of a symlinked file shows its diagnostics.
-#public server_publish :: (
+server_publish :: (
     server: *Server,
     output: *File,
     index: ssize,
@@ -122,6 +128,8 @@ DIAGNOSTIC_PROVIDER ::
     else if file.aliases.count == 0 server_publish_uri(server, output, index, file.uri, clear);
     else for alias: file.aliases.view() server_publish_uri(server, output, index, alias, clear);
 }
+
+#disable(public);
 
 server_publish_uri :: (server: *Server, output: *File, index: ssize, uri: str, clear: bool) {
     if server.pull_diagnostics return;
@@ -138,7 +146,9 @@ server_publish_uri :: (server: *Server, output: *File, index: ssize, uri: str, c
     _ := rpc_send(output, out.to_string());
 }
 
-#public server_publish_open :: (server: *Server, output: *File) {
+#enable(public);
+
+server_publish_open :: (server: *Server, output: *File) {
     for i: 0..server.workspace.files.count {
         if !server.workspace.files[i].open continue;
         server.workspace.files[i].diagnostics_pending = true;
@@ -148,6 +158,8 @@ server_publish_uri :: (server: *Server, output: *File, index: ssize, uri: str, c
     }
     server_publish_ready(server, output);
 }
+
+#disable(public);
 
 server_publish_ready :: (server: *Server, output: *File) {
     for i: 0..server.workspace.files.count {
@@ -221,7 +233,9 @@ server_start_analysis :: (server: *Server, output: *File) {
     }
 }
 
-#public server_did_open :: (server: *Server, output: *File, params: ?*Json) {
+#enable(public);
+
+server_did_open :: (server: *Server, output: *File, params: ?*Json) {
     item := json_field(params, "textDocument");
     uri := json_text(json_field(item, "uri"));
     text := json_field(item, "text");
@@ -233,7 +247,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     server_publish_open(server, output);
 }
 
-#public server_did_change :: (server: *Server, output: *File, params: ?*Json) {
+server_did_change :: (server: *Server, output: *File, params: ?*Json) {
     item := json_field(params, "textDocument");
     index := workspace_find(&server.workspace, json_text(json_field(item, "uri")));
     if index < 0 || !server.workspace.files[index].open return;
@@ -272,7 +286,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     }
 }
 
-#public server_initialize_workspace :: (server: *Server, params: ?*Json) {
+server_initialize_workspace :: (server: *Server, params: ?*Json) {
     options := json_field(params, "initializationOptions");
     step_limit := json_integer(json_field(options, "comptimeStepLimit"), 16777216);
     if step_limit >= 0 server.workspace.compiler_step_limit = cast(u64) step_limit;
@@ -304,7 +318,7 @@ server_start_analysis :: (server: *Server, output: *File) {
         workspace_add_root(&server.workspace, json_text(json_field(params, "rootUri")));
 }
 
-#public server_scan_roots :: (server: *Server) {
+server_scan_roots :: (server: *Server) {
     if !server.scan_roots return;
     count := server.workspace.roots.count;
     for i: 0..count {
@@ -312,7 +326,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     }
 }
 
-#public server_notification :: (server: *Server, output: *File, method: str, params: ?*Json) {
+server_notification :: (server: *Server, output: *File, method: str, params: ?*Json) {
     if #partial method == {
     case "initialized";
         server_scan_roots(server);
@@ -389,7 +403,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     }
 }
 
-#public server_write_folding :: (out: *String_Builder, document: *Source_File, line_only: bool) {
+server_write_folding :: (out: *String_Builder, document: *Source_File, line_only: bool) {
     out.write_byte(#char "[");
     count: ssize = 0;
     for i: 0..document.syntax.language.tokens.count {
@@ -424,7 +438,7 @@ server_start_analysis :: (server: *Server, output: *File) {
 
 /// Requests answered from the parse tree, tokens and import edges alone.
 /// Analysis of a large document can take longer than these requests.
-#public server_method_syntactic :: (method: str) -> bool {
+server_method_syntactic :: (method: str) -> bool {
     if method == {
     case "textDocument/foldingRange", "textDocument/formatting",
     "textDocument/documentLink", "textDocument/selectionRange",
@@ -435,7 +449,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     }
 }
 
-#public server_method_known :: (method: str) -> bool {
+server_method_known :: (method: str) -> bool {
     if method == {
     case "workspace/symbol", "textDocument/documentSymbol", "textDocument/completion",
     "textDocument/hover", "textDocument/definition", "textDocument/declaration",
@@ -451,7 +465,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     }
 }
 
-#public server_workspace_symbol_file :: (workspace: *Workspace, file: ssize) -> bool {
+server_workspace_symbol_file :: (workspace: *Workspace, file: ssize) -> bool {
     if !workspace.files[file].active || !workspace.files[file].relevant return false;
     if workspace.files[file].open return true;
     standard := workspace.std_path;
@@ -466,7 +480,7 @@ server_start_analysis :: (server: *Server, output: *File) {
     return false;
 }
 
-#public server_document_request :: (
+server_document_request :: (
     server: *Server,
     output: *File,
     id: ?*Json,
@@ -641,6 +655,8 @@ server_start_analysis :: (server: *Server, output: *File) {
     _ := rpc_response(output, id, out.to_string());
 }
 
+#disable(public);
+
 // 0: continue; 1: successful exit; 2: unsuccessful exit.
 server_flush_pending :: (server: *Server, output: *File) {
     pending := value_take(&server.pending_requests);
@@ -669,8 +685,10 @@ server_flush_pending :: (server: *Server, output: *File) {
     }
 }
 
+#enable(public);
+
 // `body` is the message's text; a request that waits for a snapshot keeps it.
-#public server_process :: (server: *Server, output: *File, message: *Json, body: str = "") -> s32 {
+server_process :: (server: *Server, output: *File, message: *Json, body: str = "") -> s32 {
     root: ?*Json = ?message;
     id := json_field(root, "id");
     method_value := json_field(root, "method");
@@ -836,7 +854,7 @@ server_flush_pending :: (server: *Server, output: *File) {
     return 0;
 }
 
-#public run_language_server :: () -> s32 {
+run_language_server :: () -> s32 {
     arguments := get_cmdline_args();
     for i: 1..arguments.count {
         if arguments[i] == {

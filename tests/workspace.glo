@@ -76,8 +76,8 @@ workspace_test_file_uri :: (path: str) -> str {
 // `file_limit` bounds discovered files only: the prelude and editor buffers
 // are always admitted.
 workspace_test_file_limit :: (root: str) {
-    workspace_test_write(tprint("{}/limit_a.glo", root), "#public limit_a :: 1;");
-    workspace_test_write(tprint("{}/limit_b.glo", root), "#public limit_b :: 2;");
+    workspace_test_write(tprint("{}/limit_a.glo", root), "#enable(public);\n\nlimit_a :: 1;");
+    workspace_test_write(tprint("{}/limit_b.glo", root), "#enable(public);\n\nlimit_b :: 2;");
     workspace: Workspace;
     defer workspace_destroy(&workspace);
     workspace_init(&workspace);
@@ -159,7 +159,7 @@ workspace_test_unreadable_scan :: (root: str) {
     for name: .["a", "b", "c", "locked"] {
         created := create_directory(tprint("{}/{}", scan, name), .make_parent = true);
         #assert created.is_ok();
-        workspace_test_write(tprint("{}/{}/scanned_{}.glo", scan, name, name), "#public x :: 1;");
+        workspace_test_write(tprint("{}/{}/scanned_{}.glo", scan, name, name), "#enable(public);\n\nx :: 1;");
     }
     locked := tprint("{}/locked", scan);
     _ := change_mode(locked, File_Permissions.None);
@@ -199,7 +199,7 @@ workspace_test_generated :: (workspace: *Workspace, index: ssize, names: []const
         json.write_string("{\"file\":");
         write_json_string(&json, tprint("/tmp/glolsp-workspace-generated/{}.glo", name));
         json.write_string(",\"text\":");
-        write_json_string(&json, tprint("#public {} :: 1;", name));
+        write_json_string(&json, tprint("#enable(public); {} :: 1;", name));
         json.write_string(",\"insertions\":[");
         workspace_test_location(&json, workspace.files[index].path, 0, 1);
         json.write_string("]}");
@@ -315,7 +315,7 @@ workspace_test_compiler_results :: (root: str) {
     #assert workspace_test_generated(&workspace, index, .["g3"]);
     #assert workspace.files.count == base + 1;
     g3 := workspace_test_generated_path(&workspace, "g3");
-    #assert g3 >= 0 && workspace.files[g3].generated && workspace.files[g3].source == "#public g3 :: 1;";
+    #assert g3 >= 0 && workspace.files[g3].generated && workspace.files[g3].source == "#enable(public); g3 :: 1;";
     #assert workspace.files[g3].generated_origin == index;
     #assert workspace_change(&workspace, index, "a::3;", 3);
     // A result's own existing entries are never reused for its other sources.
@@ -360,9 +360,9 @@ main :: () {
     part_path :: "build/workspace-fixtures/part.glo";
     main_source :: "#load \"part.glo\";\n#import \"Shapes\";\n";
     workspace_test_write(main_path, main_source);
-    workspace_test_write(part_path, "#load \"main.glo\";\n#public value :: 1;\n");
+    workspace_test_write(part_path, "#load \"main.glo\";\n\n#enable(public);\n\nvalue :: 1;\n");
     workspace_test_write("build/workspace-fixtures/modules/Shapes/module.glo",
-        "#public Point :: struct { x: s32; y: s32; }\n");
+        "#enable(public);\n\nPoint :: struct { x: s32; y: s32; }\n");
     workspace: Workspace;
     defer workspace_destroy(&workspace);
     workspace_init(&workspace);
@@ -402,30 +402,30 @@ main :: () {
     #assert workspace_load(&workspace, main_path) == index;
     #assert workspace.parse_count == initial_parses;
     part_uri := workspace_path_to_uri(part_path);
-    #assert workspace_open(&workspace, part_uri, "#public value :: 2;", 1) == part;
+    #assert workspace_open(&workspace, part_uri, "#enable(public);\n\nvalue :: 2;", 1) == part;
     #assert workspace.parse_count == initial_parses + 1;
     #assert workspace.files[part].open;
     borrowed_uri := workspace.files[part].uri;
-    #assert workspace_open(&workspace, borrowed_uri, "#public value :: 2;", 1) == part;
+    #assert workspace_open(&workspace, borrowed_uri, "#enable(public);\n\nvalue :: 2;", 1) == part;
     #assert workspace.parse_count == initial_parses + 1;
-    #assert workspace_change(&workspace, part, "#public value :: 3;", 2);
+    #assert workspace_change(&workspace, part, "#enable(public);\n\nvalue :: 3;", 2);
     #assert !workspace_change(&workspace, part, "stale", 1);
-    #assert workspace.files[part].source == "#public value :: 3;";
-    workspace_test_write(part_path, "#public value :: 4;");
+    #assert workspace.files[part].source == "#enable(public);\n\nvalue :: 3;";
+    workspace_test_write(part_path, "#enable(public);\n\nvalue :: 4;");
     workspace_watch(&workspace, part_uri);
-    #assert workspace.files[part].source == "#public value :: 3;";
+    #assert workspace.files[part].source == "#enable(public);\n\nvalue :: 3;";
     workspace_close(&workspace, part);
     #assert !workspace.files[part].open;
-    #assert workspace.files[part].source == "#public value :: 4;";
-    workspace_test_write(part_path, "#public value :: 5;");
+    #assert workspace.files[part].source == "#enable(public);\n\nvalue :: 4;";
+    workspace_test_write(part_path, "#enable(public);\n\nvalue :: 5;");
     workspace_watch(&workspace, part_uri);
-    #assert workspace.files[part].source == "#public value :: 5;";
+    #assert workspace.files[part].source == "#enable(public);\n\nvalue :: 5;";
     removed := remove(part_path).is_ok();
     #assert removed;
     workspace_watch(&workspace, part_uri);
     #assert !workspace.files[part].active;
     #assert workspace.files[index].imports[0].target == -1;
-    #assert workspace_open(&workspace, part_uri, "#public value :: 6;", 3) == part;
+    #assert workspace_open(&workspace, part_uri, "#enable(public);\n\nvalue :: 6;", 3) == part;
     #assert workspace.files[part].active;
     #assert workspace.files[index].imports[0].target == part;
     workspace_close(&workspace, part);
@@ -442,7 +442,7 @@ main :: () {
     #assert workspace.files[index].active;
     workspace_destroy(&workspace);
     workspace_destroy(&workspace);
-    workspace_test_write("build/workspace-fixtures/modules/Shapes.glo", "#public Other :: 1;");
+    workspace_test_write("build/workspace-fixtures/modules/Shapes.glo", "#enable(public);\n\nOther :: 1;");
     ambiguous: Workspace;
     defer workspace_destroy(&ambiguous);
     workspace_add_import_path(&ambiguous, "build/workspace-fixtures/modules");
@@ -451,7 +451,7 @@ main :: () {
     #assert ambiguous.files[ambiguous_file].imports[0].target == -1;
     #assert ambiguous.files[ambiguous_file].imports[0].ambiguous;
     workspace_test_write("build/workspace-fixtures/modules/Root_Module.glo",
-        "#public Root_Value :: 1;");
+        "#enable(public);\n\nRoot_Value :: 1;");
     module_root := workspace_path_to_uri("build/workspace-fixtures/modules");
     // Like `glosso compile`, module names are not searched in workspace roots.
     plain: Workspace;

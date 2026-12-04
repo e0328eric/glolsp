@@ -206,13 +206,16 @@ main :: () {
     check_current_syntax();
     check_recovery();
     source := #string
-        \\#public {
+        \\#enable(public);
+        \\
         \\Point :: struct { x: f64; y: f64; }
         \\Box :: struct($T: type) { value: T; }
         \\Color :: enum { Red; Green :: 2; }
         \\Maybe :: union { None; Some(value: Point); }
-        \\}
-        \\Point ::: #public { get :: (#self) -> f64 { return #self.x; } }
+        \\Point ::: { get :: (#self) -> f64 { return #self.x; } }
+        \\
+        \\#disable(public);
+        \\
         \\configured :: (flag: bool = true, noalias output: *ssize) {}
         \\math :: #import "Math";
         \\#load "helper.glo";
@@ -266,10 +269,13 @@ main :: () {
     constructs := #string
         \\#import,only (sqrt) "Math";
         \\#load,embed "fragment.glo";
-        \\#public #memory { reads(value), noescape(value) }
+        \\
+        \\#enable(public);
+        \\#memory { reads(value), noescape(value) }
         \\identity :: (value: $T) -> T #inline,always { return value; }
+        \\#disable(public);
         \\Witness :: struct { #empty: $T; #as value: ssize; }
-        \\Witness($T) ::: #private where true where true {
+        \\Witness($T) ::: where true where true {
         \\    read :: (*const #self) -> ssize { return #self.value; }
         \\}
         \\Comparable :: typeclass (T: type) where true #minimal('==') {

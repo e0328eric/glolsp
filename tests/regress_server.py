@@ -315,7 +315,7 @@ answer::()->s32{return missing;}
         })["capabilities"]
         self.assertIn("diagnosticProvider", capabilities)
         client.notify("initialized", {})
-        dependency = "#public value::()->s32{return 1;}\n"
+        dependency = "#enable(public);\n\nvalue::()->s32{return 1;}\n"
         (self.root / "dep.glo").write_text(dependency)
         dep, main = self.uri("dep.glo"), self.uri("main.glo")
         client.open(dep, dependency)

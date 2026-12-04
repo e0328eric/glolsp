@@ -2,7 +2,9 @@
 #export "model.glo";
 #import "model.glo";
 
-#public Syntax_Parser :: struct {
+#enable(public);
+
+Syntax_Parser :: struct {
     file: Parsed_File;
     at: ssize;
     scope: ssize;
@@ -18,7 +20,7 @@
     type_context: bool;
 }
 
-#public syntax_text :: (parser: *const Syntax_Parser, at: ssize = -1) -> str {
+syntax_text :: (parser: *const Syntax_Parser, at: ssize = -1) -> str {
     index := at;
     if index < 0 index = parser.at;
     if index < 0 || index >= parser.file.language.tokens.count return "";
@@ -26,7 +28,7 @@
     return parser.file.source.substring(token.start, token.end);
 }
 
-#public syntax_next :: (parser: *const Syntax_Parser, at: ssize) -> ssize {
+syntax_next :: (parser: *const Syntax_Parser, at: ssize) -> ssize {
     // Recovery may advance after an incomplete directive at EOF. Keep the
     // cursor at the sentinel so finishing a node cannot read past the tokens.
     if at >= parser.file.language.tokens.count return parser.file.language.tokens.count;
@@ -36,22 +38,22 @@
     return next;
 }
 
-#public syntax_advance :: (parser: *Syntax_Parser) {
+syntax_advance :: (parser: *Syntax_Parser) {
     parser.at = syntax_next(parser, parser.at);
 }
 
-#public syntax_take :: (parser: *Syntax_Parser, text: str) -> bool {
+syntax_take :: (parser: *Syntax_Parser, text: str) -> bool {
     if syntax_text(parser) != text return false;
     syntax_advance(parser);
     return true;
 }
 
-#public syntax_offset :: (parser: *const Syntax_Parser) -> ssize {
+syntax_offset :: (parser: *const Syntax_Parser) -> ssize {
     if parser.at >= parser.file.language.tokens.count return parser.file.source.count;
     return parser.file.language.tokens[parser.at].start;
 }
 
-#public syntax_error :: (parser: *Syntax_Parser, message: str) {
+syntax_error :: (parser: *Syntax_Parser, message: str) {
     start := syntax_offset(parser);
     end := start;
     if parser.at < parser.file.language.tokens.count
@@ -65,11 +67,11 @@
     );
 }
 
-#public syntax_expect :: (parser: *Syntax_Parser, text: str, message: str) {
+syntax_expect :: (parser: *Syntax_Parser, text: str, message: str) {
     if !syntax_take(parser, text) syntax_error(parser, message);
 }
 
-#public syntax_node :: (parser: *Syntax_Parser, kind: Syntax_Kind, token: ssize = -1) -> ssize {
+syntax_node :: (parser: *Syntax_Parser, kind: Syntax_Kind, token: ssize = -1) -> ssize {
     index := parser.file.nodes.count;
     at := token;
     if at < 0 at = parser.at;
@@ -92,14 +94,14 @@
     return index;
 }
 
-#public syntax_finish :: (parser: *Syntax_Parser, node: ssize) {
+syntax_finish :: (parser: *Syntax_Parser, node: ssize) {
     previous := parser.at - 1;
     while previous >= 0 && parser.file.language.tokens[previous].kind == 4 previous -= 1;
     if previous >= 0
         parser.file.nodes[node].end = parser.file.language.tokens[previous].end;
 }
 
-#public syntax_child :: (parser: *Syntax_Parser, parent: ssize, child: ssize) {
+syntax_child :: (parser: *Syntax_Parser, parent: ssize, child: ssize) {
     if child < 0 return;
     last := parser.file.nodes[parent].last_child;
     if last < 0 parser.file.nodes[parent].first_child = child;
@@ -109,14 +111,14 @@
 }
 
 // Evaluate the child before indexing the arena: parsing may grow its storage.
-#public Syntax_Slot :: enum {
+Syntax_Slot :: enum {
     Left;
     Right;
     Annotation;
     Value;
 }
 
-#public syntax_store :: (parser: *Syntax_Parser, node: ssize, slot: Syntax_Slot, child: ssize) {
+syntax_store :: (parser: *Syntax_Parser, node: ssize, slot: Syntax_Slot, child: ssize) {
     if slot == {
     case .Left;
         parser.file.nodes[node].left = child;
@@ -129,7 +131,7 @@
     }
 }
 
-#public syntax_scope :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
+syntax_scope :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
     index := parser.file.scopes.count;
     parser.file.scopes.push(
         .{
@@ -142,7 +144,7 @@
     return index;
 }
 
-#public syntax_bind :: (parser: *Syntax_Parser, node: ssize, token: ssize, kind: s32) -> ssize {
+syntax_bind :: (parser: *Syntax_Parser, node: ssize, token: ssize, kind: s32) -> ssize {
     index := parser.file.symbols.count;
     current := parser.file.language.tokens[token];
     parser.file.symbols.push(
@@ -165,7 +167,7 @@
     return index;
 }
 
-#public syntax_documentation :: (source: str, start: ssize) -> str {
+syntax_documentation :: (source: str, start: ssize) -> str {
     end := start;
     while end > 0 && source.bytes()[end - 1] != #char "\n" {
         byte := source.bytes()[end - 1];
@@ -188,7 +190,7 @@
     return source.substring(first, end).trim();
 }
 
-#public syntax_precedence :: (text: str) -> ssize {
+syntax_precedence :: (text: str) -> ssize {
     if text == {
     case "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=";
         return 1;
@@ -223,7 +225,7 @@
     }
 }
 
-#public syntax_is_procedure :: (parser: *const Syntax_Parser) -> bool {
+syntax_is_procedure :: (parser: *const Syntax_Parser) -> bool {
     if syntax_text(parser) != "(" return false;
     close := parser.file.language.tokens[parser.at].matching;
     if close < 0 return false;
@@ -242,13 +244,13 @@
 
 // A delimiter that closes an enclosing construct. An unclosed list stops at
 // it instead of consuming it, so the enclosing block still ends there.
-#public syntax_closer :: (text: str) -> bool {
+syntax_closer :: (text: str) -> bool {
     return text == ")" || text == "]" || text == "}" || text == ";";
 }
 
 // The compiler requires a member name, `{`, `[`, `(`, `*` or `&` directly after
 // `.`. Anything else is an incomplete member access, such as `p.` while typing.
-#public syntax_member_follows :: (parser: *const Syntax_Parser, dot: ssize) -> bool {
+syntax_member_follows :: (parser: *const Syntax_Parser, dot: ssize) -> bool {
     count := parser.file.language.tokens.count;
     if dot < 0 || dot >= count || parser.at >= count return false;
     if parser.file.language.tokens[parser.at].start != parser.file.language.tokens[dot].end
@@ -259,7 +261,7 @@
 
 /// Whether `node` is an array literal, `.[...]` or a typed `T.[...]`, rather
 /// than a struct literal. Its token is the dot, which the `[` directly follows.
-#public syntax_array_literal :: (file: *const Parsed_File, node: ssize) -> bool {
+syntax_array_literal :: (file: *const Parsed_File, node: ssize) -> bool {
     if node < 0 || node >= file.nodes.count || file.nodes[node].kind != .Aggregate return false;
     open := file.nodes[node].token + 1;
     if open <= 0 || open >= file.language.tokens.count return false;
@@ -267,7 +269,7 @@
     return file.source.substring(token.start, token.end) == "[";
 }
 
-#public syntax_type_expression :: (parser: *Syntax_Parser, minimum: ssize) -> ssize {
+syntax_type_expression :: (parser: *Syntax_Parser, minimum: ssize) -> ssize {
     previous := parser.type_context;
     parser.type_context = true;
     result := syntax_expression(parser, minimum);
@@ -275,7 +277,7 @@
     return result;
 }
 
-#public syntax_annotation :: (parser: *Syntax_Parser) {
+syntax_annotation :: (parser: *Syntax_Parser) {
     directive := syntax_text(parser);
     syntax_advance(parser);
     while syntax_take(parser, ",") {
@@ -298,7 +300,7 @@
     }
 }
 
-#public syntax_parameter :: (parser: *Syntax_Parser, parent: ssize, bind: bool) -> ssize {
+syntax_parameter :: (parser: *Syntax_Parser, parent: ssize, bind: bool) -> ssize {
     start := parser.at;
     while syntax_text(parser).starts_with("#") && syntax_text(parser) != "#self" &&
         syntax_text(parser, syntax_next(parser, parser.at)) != ":"
@@ -380,7 +382,7 @@
     return node;
 }
 
-#public syntax_procedure :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
+syntax_procedure :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
     node := syntax_node(parser, .Procedure);
     annotation := parser.type_context;
     outer := parser.scope;
@@ -435,7 +437,7 @@
     return node;
 }
 
-#public syntax_arguments :: (parser: *Syntax_Parser, parent: ssize, close: str) {
+syntax_arguments :: (parser: *Syntax_Parser, parent: ssize, close: str) {
     while syntax_text(parser) != "" && syntax_text(parser) != close {
         before := parser.at;
         argument: ssize = -1;
@@ -468,7 +470,7 @@
     syntax_expect(parser, close, "Expected a closing delimiter after arguments.");
 }
 
-#public syntax_matrix :: (parser: *Syntax_Parser) -> ssize {
+syntax_matrix :: (parser: *Syntax_Parser) -> ssize {
     node := syntax_node(parser, .Aggregate);
     syntax_advance(parser);
     if !syntax_take(parser, ".") || !syntax_take(parser, "[") {
@@ -504,7 +506,7 @@
     return node;
 }
 
-#public syntax_primary :: (parser: *Syntax_Parser) -> ssize {
+syntax_primary :: (parser: *Syntax_Parser) -> ssize {
     token := parser.at;
     text := syntax_text(parser);
     if text == "" || text == ";" || text == "," || text == ")" || text == "]" ||
@@ -663,7 +665,7 @@
     return node;
 }
 
-#public syntax_expression :: (parser: *Syntax_Parser, minimum: ssize) -> ssize {
+syntax_expression :: (parser: *Syntax_Parser, minimum: ssize) -> ssize {
     if parser.depth > 128 {
         syntax_error(parser, "Expression nesting exceeds the parser limit.");
         syntax_advance(parser);
@@ -794,7 +796,7 @@
     return left;
 }
 
-#public syntax_import :: (parser: *Syntax_Parser, symbol: ssize) -> ssize {
+syntax_import :: (parser: *Syntax_Parser, symbol: ssize) -> ssize {
     node := syntax_node(parser, .Import);
     directive := syntax_text(parser);
     start := syntax_offset(parser);
@@ -861,7 +863,7 @@
     return node;
 }
 
-#public syntax_module_parameters :: (parser: *Syntax_Parser) -> ssize {
+syntax_module_parameters :: (parser: *Syntax_Parser) -> ssize {
     node := syntax_node(parser, .Statement);
     syntax_advance(parser);
     syntax_expect(parser, "(", "Expected '(' after #module_params.");
@@ -891,7 +893,7 @@
 
 // Whether a declaration starts at `at`, such as the line after an unfinished
 // `A :: struct #align`. No operand or type starts with `name ::`.
-#public syntax_declaration_ahead :: (parser: *const Syntax_Parser, at: ssize) -> bool {
+syntax_declaration_ahead :: (parser: *const Syntax_Parser, at: ssize) -> bool {
     if at >= parser.file.language.tokens.count || parser.file.language.tokens[at].kind != 1
         return false;
     separator := syntax_text(parser, syntax_next(parser, at));
@@ -902,7 +904,7 @@
 // One directive before an aggregate's body. `#align` takes an expression
 // (`#align 16`, `#align size_of(T)`) and `#specialize` an expression or a
 // block; both stay in the tree so that their names resolve.
-#public syntax_aggregate_directive :: (parser: *Syntax_Parser, aggregate: ssize) {
+syntax_aggregate_directive :: (parser: *Syntax_Parser, aggregate: ssize) {
     directive := syntax_text(parser);
     if directive != "#align" && directive != "#specialize" {
         syntax_annotation(parser);
@@ -923,7 +925,7 @@
     syntax_child(parser, aggregate, statement);
 }
 
-#public syntax_aggregate :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
+syntax_aggregate :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
     token := parser.at;
     text := syntax_text(parser);
     kind := Syntax_Kind.Struct_Type;
@@ -1016,7 +1018,7 @@
 
 // A variable's `#align N` and `#link_section name`, after its type or its
 // initializer: `x: s64 #align 64 = 1;`, `buffer := make() #align 64;`.
-#public syntax_variable_attributes :: (parser: *Syntax_Parser, declaration: ssize) {
+syntax_variable_attributes :: (parser: *Syntax_Parser, declaration: ssize) {
     while syntax_text(parser) == "#align" || syntax_text(parser) == "#link_section" {
         attribute := syntax_node(parser, .Statement);
         syntax_advance(parser);
@@ -1029,7 +1031,7 @@
     }
 }
 
-#public syntax_declaration :: (parser: *Syntax_Parser) -> ssize {
+syntax_declaration :: (parser: *Syntax_Parser) -> ssize {
     token := parser.at;
     node := syntax_node(parser, .Declaration);
     syntax_advance(parser);
@@ -1097,23 +1099,13 @@
     return node;
 }
 
-#public syntax_inherent :: (parser: *Syntax_Parser, token: ssize, expression: ssize = -1) -> ssize {
+syntax_inherent :: (parser: *Syntax_Parser, token: ssize, expression: ssize = -1) -> ssize {
     node := syntax_node(parser, .Inherent, token);
     owner_node := expression;
     if owner_node < 0 owner_node = syntax_node(parser, .Identifier, token);
     parser.file.nodes[node].left = owner_node;
     syntax_advance(parser);
-    visible := parser.is_public;
-    unit := parser.is_unit;
-    if syntax_text(parser) == "#public" || syntax_text(parser) == "#private" {
-        parser.is_public = syntax_text(parser) == "#public";
-        syntax_advance(parser);
-        if syntax_take(parser, "(") {
-            parser.is_unit = syntax_text(parser) == "unit";
-            while syntax_text(parser) != "" && syntax_text(parser) != ")" syntax_advance(parser);
-            _ := syntax_take(parser, ")");
-        }
-    }
+    // The methods take the visibility of the region the block is in.
     while syntax_take(parser, "where")
         syntax_child(parser, node, syntax_expression(parser, 0));
     if syntax_text(parser) == "instance" {
@@ -1144,13 +1136,11 @@
     else syntax_error(parser, "Expected '{' in inherent or instance block.");
     parser.scope = outer;
     parser.owner = outer_owner;
-    parser.is_public = visible;
-    parser.is_unit = unit;
     syntax_finish(parser, node);
     return node;
 }
 
-#public syntax_capture :: (
+syntax_capture :: (
     parser: *Syntax_Parser,
     pattern: ssize,
     subject: ssize,
@@ -1230,7 +1220,7 @@
 }
 
 // Whether the token at `at` can begin an operand.
-#public syntax_starts_operand :: (parser: *const Syntax_Parser, at: ssize) -> bool {
+syntax_starts_operand :: (parser: *const Syntax_Parser, at: ssize) -> bool {
     token := parser.file.language.tokens[at];
     if token.kind == 1 || token.kind == 2 || token.kind == 3 || token.kind == 7 return true;
     if syntax_text(parser, at) == {
@@ -1242,7 +1232,7 @@
     }
 }
 
-#public syntax_pattern_condition :: (parser: *Syntax_Parser, condition: ssize) {
+syntax_pattern_condition :: (parser: *Syntax_Parser, condition: ssize) {
     if condition < 0 return;
     expression := parser.file.nodes[condition];
     if expression.kind != .Binary || syntax_text(parser, expression.token) != "=" ||
@@ -1252,7 +1242,7 @@
         syntax_capture(parser, pattern.left, expression.right);
 }
 
-#public syntax_pattern_binding_ahead :: (parser: *const Syntax_Parser) -> bool {
+syntax_pattern_binding_ahead :: (parser: *const Syntax_Parser) -> bool {
     cursor := syntax_next(parser, parser.at);
     while cursor < parser.file.language.tokens.count {
         text := syntax_text(parser, cursor);
@@ -1278,7 +1268,7 @@
     return false;
 }
 
-#public syntax_pattern_binding :: (parser: *Syntax_Parser) -> ssize {
+syntax_pattern_binding :: (parser: *Syntax_Parser) -> ssize {
     node := syntax_node(parser, .Pattern_Binding);
     syntax_advance(parser);
     pattern := syntax_expression(parser, 2);
@@ -1299,7 +1289,7 @@
     return node;
 }
 
-#public syntax_switch_subject :: (parser: *Syntax_Parser, condition: ssize) -> ssize {
+syntax_switch_subject :: (parser: *Syntax_Parser, condition: ssize) -> ssize {
     previous := parser.at - 1;
     while previous >= 0 && parser.file.language.tokens[previous].kind == 4 previous -= 1;
     if syntax_text(parser, previous) != "==" return -1;
@@ -1313,13 +1303,16 @@
     return result;
 }
 
-#public syntax_block :: (
+syntax_block :: (
     parser: *Syntax_Parser,
     nested: bool = true,
     subject: ssize = -1,
 ) -> ssize {
     node := syntax_node(parser, .Block);
     outer := parser.scope;
+    // A region directive inside the block ends with it.
+    visible := parser.is_public;
+    unit := parser.is_unit;
     if nested parser.scope = syntax_scope(parser, node);
     parser.file.nodes[node].scope = parser.scope;
     block_scope := parser.scope;
@@ -1351,10 +1344,12 @@
     syntax_finish(parser, node);
     if nested parser.file.scopes[parser.scope].end = parser.file.nodes[node].end;
     parser.scope = outer;
+    parser.is_public = visible;
+    parser.is_unit = unit;
     return node;
 }
 
-#public syntax_control :: (
+syntax_control :: (
     parser: *Syntax_Parser,
     kind: Syntax_Kind,
     transparent: bool = false,
@@ -1404,35 +1399,45 @@
     return node;
 }
 
-#public syntax_visibility :: (parser: *Syntax_Parser) -> ssize {
-    at := parser.at;
-    visible := parser.is_public;
-    unit := parser.is_unit;
-    parser.is_public = syntax_text(parser) == "#public";
-    parser.is_unit = false;
+// `#enable(public)`, `#enable(public,unit)`, `#enable(public,to("m", ...))`
+// and `#disable(public)`: the visibility of the declarations that follow, up
+// to the next region directive or the end of the enclosing block.
+syntax_region_ahead :: (parser: *Syntax_Parser) -> bool {
+    text := syntax_text(parser);
+    if text != "#enable" && text != "#disable" return false;
+    open := syntax_next(parser, parser.at);
+    return syntax_text(parser, open) == "(" &&
+        syntax_text(parser, syntax_next(parser, open)) == "public";
+}
+
+syntax_region :: (parser: *Syntax_Parser) -> ssize {
+    node := syntax_node(parser, .Statement);
+    enable := syntax_text(parser) == "#enable";
     syntax_advance(parser);
-    if syntax_take(parser, "(") {
-        parser.is_unit = syntax_text(parser) == "unit";
-        while syntax_text(parser) != "" && syntax_text(parser) != ")" syntax_advance(parser);
-        syntax_expect(parser, ")", "Expected ')' after declaration visibility.");
-    }
-    node: ssize = -1;
-    if syntax_text(parser) == "{" node = syntax_block(parser, false);
-    else node = syntax_statement(parser);
-    parser.is_public = visible;
-    parser.is_unit = unit;
-    if node >= 0 {
-        symbol := parser.file.nodes[node].symbol;
-        if symbol >= 0 {
-            source := parser.file.source;
-            start := parser.file.language.tokens[at].start;
-            parser.file.symbols[symbol].documentation = syntax_documentation(source, start);
+    syntax_advance(parser);
+    syntax_advance(parser);
+    unit := false;
+    if syntax_take(parser, ",") {
+        unit = syntax_text(parser) == "unit";
+        depth := 0;
+        while syntax_text(parser) != "" {
+            if syntax_text(parser) == "(" depth += 1;
+            else if syntax_text(parser) == ")" {
+                if depth == 0 break;
+                depth -= 1;
+            }
+            syntax_advance(parser);
         }
     }
+    syntax_expect(parser, ")", "Expected ')' after the region directive.");
+    _ := syntax_take(parser, ";");
+    parser.is_public = enable;
+    parser.is_unit = enable && unit;
+    syntax_finish(parser, node);
     return node;
 }
 
-#public syntax_multi_declaration :: (parser: *Syntax_Parser) -> ssize {
+syntax_multi_declaration :: (parser: *Syntax_Parser) -> ssize {
     group := syntax_node(parser, .Statement);
     names: [..]ssize;
     defer names.free();
@@ -1466,7 +1471,7 @@
     return group;
 }
 
-#public syntax_statement :: (parser: *Syntax_Parser) -> ssize {
+syntax_statement :: (parser: *Syntax_Parser) -> ssize {
     if parser.depth > 128 {
         syntax_error(parser, "Statement nesting exceeds the parser limit.");
         syntax_advance(parser);
@@ -1477,9 +1482,8 @@
     token := parser.at;
     text := syntax_text(parser);
     if text == "" || text == "}" return -1;
+    if syntax_region_ahead(parser) return syntax_region(parser);
     if text == {
-    case "#public", "#private";
-        return syntax_visibility(parser);
     case "#thread_local", "#noalias", "#as", "#from";
         syntax_advance(parser);
         return syntax_statement(parser);
@@ -1625,7 +1629,7 @@
 }
 
 /// Parses incomplete editor buffers and always advances after a malformed statement.
-#public parse_file :: (source: str) -> Parsed_File {
+parse_file :: (source: str) -> Parsed_File {
     parser: Syntax_Parser = .{
         .file = .{ .source = source, .language = tokenize_language(source) },
         .scope = 0,
@@ -1678,7 +1682,7 @@
     };
 }
 
-#public destroy_parsed_file :: (file: *Parsed_File) {
+destroy_parsed_file :: (file: *Parsed_File) {
     destroy_language(&file.language);
     file.nodes.free();
     file.symbols.free();

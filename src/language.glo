@@ -5,7 +5,9 @@
 #import "Strings/Utf8";
 #import "Unicode";
 
-#public Language_Token :: struct {
+#enable(public);
+
+Language_Token :: struct {
     start: ssize;
     end: ssize;
     kind: s32; // identifier, number, str, comment, keyword, punctuation, directive
@@ -13,7 +15,7 @@
     scope: ssize = -1;
 }
 
-#public Language_Symbol :: struct {
+Language_Symbol :: struct {
     name: str;
     detail: str;
     documentation: str;
@@ -26,14 +28,14 @@
     scope_end: ssize;
 }
 
-#public Language_Diagnostic :: struct {
+Language_Diagnostic :: struct {
     start: ssize;
     end: ssize;
     message: str;
     severity: s32 = 1;
 }
 
-#public Language_Analysis :: struct {
+Language_Analysis :: struct {
     tokens: [..]Language_Token;
     symbols: [..]Language_Symbol;
     diagnostics: [..]Language_Diagnostic;
@@ -41,7 +43,7 @@
 
 // Keep editor features in sync with checker/types.rs in the compiler. Matrix
 // and Simd are built-in type constructors; integer widths are recognized below.
-#public language_builtin_types :: .[
+language_builtin_types :: .[
     "bool",
     "s8",
     "s16",
@@ -92,7 +94,7 @@
     "uint64_t",
 ];
 
-#public language_integer_type :: (name: str) -> bool {
+language_integer_type :: (name: str) -> bool {
     if name.count < 2 return false;
     if name[0] != #char "s" && name[0] != #char "i" && name[0] != #char "u" return false;
     if name.count > 2 && name[1] == #char "0" return false;
@@ -106,12 +108,12 @@
     return width > 0;
 }
 
-#public language_builtin_type :: (name: str) -> bool {
+language_builtin_type :: (name: str) -> bool {
     for builtin: language_builtin_types if name == builtin return true;
     return language_integer_type(name);
 }
 
-#public language_is_keyword :: (name: str) -> bool {
+language_is_keyword :: (name: str) -> bool {
     if name == {
     case "if", "ifx", "else", "while", "for", "return", "break", "continue",
     "struct", "union", "case", "enum", "using", "defer", "context", "cast",
@@ -122,7 +124,7 @@
     }
 }
 
-#public language_keyword_detail :: (name: str) -> str {
+language_keyword_detail :: (name: str) -> str {
     if name == {
     case "struct";
         return "Declares a structure with named fields.";
@@ -167,12 +169,12 @@
     }
 }
 
-#public language_byte :: (source: str, at: ssize) -> u8 {
+language_byte :: (source: str, at: ssize) -> u8 {
     if at < 0 || at >= source.count return 0;
     return source.bytes()[at];
 }
 
-#public language_letter_at :: (source: str, at: ssize, first: bool) -> bool {
+language_letter_at :: (source: str, at: ssize, first: bool) -> bool {
     byte := language_byte(source, at);
     if byte == #char "_" || (byte >= #char "A" && byte <= #char "Z") ||
         (byte >= #char "a" && byte <= #char "z") return true;
@@ -186,14 +188,14 @@
     return false;
 }
 
-#public language_next :: (source: str, at: ssize) -> ssize {
+language_next :: (source: str, at: ssize) -> ssize {
     next := at + 1;
     while next < source.count && language_byte(source, next) >= 16#80 &&
         language_byte(source, next) < 16#c0 next += 1;
     return next;
 }
 
-#public language_identifier_valid :: (name: str) -> bool {
+language_identifier_valid :: (name: str) -> bool {
     if name.count == 0 || language_is_keyword(name) || !language_letter_at(name, 0, true)
         return false;
     // These lex as identifiers, but the compiler reads them as a discard or a literal.
@@ -206,7 +208,7 @@
     return true;
 }
 
-#public language_add_diagnostic :: (
+language_add_diagnostic :: (
     analysis: *Language_Analysis,
     start: ssize,
     end: ssize,
@@ -215,7 +217,7 @@
     analysis.diagnostics.push(.{ .start = start, .end = end, .message = message });
 }
 
-#public language_number_end :: (source: str, start: ssize) -> ssize {
+language_number_end :: (source: str, start: ssize) -> ssize {
     at := start + 1;
     while at < source.count {
         byte := language_byte(source, at);
@@ -238,7 +240,7 @@
     return at;
 }
 
-#public language_operator_byte :: (byte: u8) -> bool {
+language_operator_byte :: (byte: u8) -> bool {
     if byte == {
     case #char "+", #char "-", #char "*", #char "/", #char "<", #char ">",
     #char "!", #char "=", #char "&", #char "|", #char "%", #char "^",
@@ -252,11 +254,11 @@
 /// The token at a lexical error. Kind 0 means the bytes are skipped without a token.
 // Compares only the prefix: `starts_with` searches the whole string, and the
 // remainder of a file can be long.
-#public language_text_at :: (source: str, at: ssize, text: str) -> bool {
+language_text_at :: (source: str, at: ssize, text: str) -> bool {
     return at + text.count <= source.count && source[at..at + text.count] == text;
 }
 
-#public language_invalid_token :: (source: str, start: ssize) -> Language_Token {
+language_invalid_token :: (source: str, start: ssize) -> Language_Token {
     // Unterminated comments run to the end of the file, as in the compiler.
     if language_text_at(source, start, "/*") || language_text_at(source, start, "//")
         return .{ .start = start, .end = source.count, .kind = 4 };
@@ -309,7 +311,7 @@
     return .{ .start = start, .end = language_next(source, start), .kind = 0 };
 }
 
-#public language_lex :: (source: str, analysis: *Language_Analysis) {
+language_lex :: (source: str, analysis: *Language_Analysis) {
     // libglosso stops at the first lexical error and reports the rest of the
     // source as one Invalid token. Recover that token and lex again after it,
     // so a single mistake does not hide every later token.
@@ -375,7 +377,7 @@
     }
 }
 
-#public language_token_text :: (
+language_token_text :: (
     source: str,
     analysis: *const Language_Analysis,
     index: ssize,
@@ -385,19 +387,19 @@
     return source.substring(token.start, token.end);
 }
 
-#public language_next_code :: (analysis: *const Language_Analysis, index: ssize) -> ssize {
+language_next_code :: (analysis: *const Language_Analysis, index: ssize) -> ssize {
     next := index + 1;
     while next < analysis.tokens.count && analysis.tokens[next].kind == 4 next += 1;
     return next;
 }
 
-#public language_previous_code :: (analysis: *const Language_Analysis, index: ssize) -> ssize {
+language_previous_code :: (analysis: *const Language_Analysis, index: ssize) -> ssize {
     previous := index - 1;
     while previous >= 0 && analysis.tokens[previous].kind == 4 previous -= 1;
     return previous;
 }
 
-#public language_match_delimiters :: (source: str, analysis: *Language_Analysis) {
+language_match_delimiters :: (source: str, analysis: *Language_Analysis) {
     stack: [..]ssize;
     defer stack.free();
     scope: ssize = -1;
@@ -407,21 +409,7 @@
         text := language_token_text(source, analysis, i);
         if text == "(" || text == "[" || text == "{" {
             stack.push(i);
-            if text == "{" {
-                // Visibility groups do not introduce a lexical scope. Inherent
-                // method groups retain their enclosing type scope instead.
-                previous := language_previous_code(analysis, i);
-                if language_token_text(source, analysis, previous) == ")" &&
-                    analysis.tokens[previous].matching >= 0 {
-                    matching := analysis.tokens[previous].matching;
-                    previous = language_previous_code(analysis, matching);
-                }
-                visibility := language_token_text(source, analysis, previous);
-                before := language_previous_code(analysis, previous);
-                transparent := (visibility == "#public" || visibility == "#private") &&
-                    language_token_text(source, analysis, before) != ":::";
-                if !transparent scope = i;
-            }
+            if text == "{" scope = i;
         } else if text == ")" || text == "]" || text == "}" {
             expected := "(";
             if text == "]" expected = "[";
@@ -461,7 +449,7 @@
     }
 }
 
-#public language_documentation :: (source: str, start: ssize) -> str {
+language_documentation :: (source: str, start: ssize) -> str {
     end := start;
     while end > 0 && language_byte(source, end - 1) != #char "\n" {
         byte := language_byte(source, end - 1);
@@ -485,7 +473,7 @@
     return source.substring(documentation_start, end).trim();
 }
 
-#public language_declarations :: (source: str, analysis: *Language_Analysis) {
+language_declarations :: (source: str, analysis: *Language_Analysis) {
     for i: 0..analysis.tokens.count {
         token := analysis.tokens[i];
         if token.kind != 1 continue;
@@ -600,13 +588,6 @@
             }
         }
         documentation_start := token.start;
-        modifier := previous;
-        if language_token_text(source, analysis, modifier) == ")" &&
-            analysis.tokens[modifier].matching >= 0
-            modifier = language_previous_code(analysis, analysis.tokens[modifier].matching);
-        modifier_text := language_token_text(source, analysis, modifier);
-        if modifier_text == "#public" || modifier_text == "#private"
-            documentation_start = analysis.tokens[modifier].start;
         analysis.symbols.push(
             .{
                 .name = source.substring(token.start, token.end),
@@ -625,7 +606,7 @@
 }
 
 /// Returns an analysis owning its arrays and borrowing all text from source.
-#public tokenize_language :: (source: str) -> Language_Analysis {
+tokenize_language :: (source: str) -> Language_Analysis {
     analysis: Language_Analysis;
     language_lex(source, &analysis);
     language_match_delimiters(source, &analysis);
@@ -633,20 +614,20 @@
 }
 
 /// Compatibility analysis for callers that do not require the syntax tree.
-#public analyze_language :: (source: str) -> Language_Analysis {
+analyze_language :: (source: str) -> Language_Analysis {
     analysis := tokenize_language(source);
     language_declarations(source, &analysis);
     return analysis;
 }
 
-#public destroy_language :: (analysis: *Language_Analysis) {
+destroy_language :: (analysis: *Language_Analysis) {
     analysis.tokens.free();
     analysis.symbols.free();
     analysis.diagnostics.free();
 }
 
 /// Returns the token index at a byte offset, or -1 outside a token.
-#public language_token_at :: (analysis: *const Language_Analysis, offset: ssize) -> ssize {
+language_token_at :: (analysis: *const Language_Analysis, offset: ssize) -> ssize {
     low: ssize = 0;
     high := analysis.tokens.count;
     while low < high {
@@ -660,7 +641,7 @@
 }
 
 /// Resolves an identifier to its nearest enclosing declaration scope.
-#public language_symbol_at :: (
+language_symbol_at :: (
     analysis: *const Language_Analysis,
     source: str,
     offset: ssize,

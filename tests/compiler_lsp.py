@@ -40,7 +40,7 @@ class CompilerLsp(unittest.TestCase):
         return self.client.request("textDocument/diagnostic", {"textDocument": {"uri": uri}})["items"]
 
     def test_module_parameters_defaults_instances_and_unsaved_change(self):
-        module = '#module_params(N: s64 = 7); #public value::()->s64 { return N; }'
+        module = '#module_params(N: s64 = 7); #enable(public);\nvalue::()->s64 { return N; }'
         (self.root / "configured.glo").write_text(module)
         source = ('A::#import "./configured.glo"(N=42); '
                   'B::#import "./configured.glo"; '
@@ -66,7 +66,7 @@ class CompilerLsp(unittest.TestCase):
 
     def test_unused_project_functions_are_checked(self):
         (self.root / "dependency.glo").write_text(
-            '#public unused_dependency::()->s32 { return missing_dependency; }'
+            '#enable(public);\n\nunused_dependency::()->s32 { return missing_dependency; }'
         )
         source = ('#import "Io"; #import "./dependency.glo";\n'
                   'unused_local::()->s32 { return missing_local; }\n'
@@ -91,7 +91,7 @@ class CompilerLsp(unittest.TestCase):
     def test_comptime_failure_and_generated_declaration(self):
         uri, errors = self.open("comptime.glo", '#comptime { #assert false, "compiler evaluated this"; }')
         self.assertTrue(any("compiler evaluated this" in d["message"] for d in errors))
-        self.client.change(uri, [{"text": '#insert "#public generated::()->s32{return 42;}"; answer::()->s32{return generated();}'}])
+        self.client.change(uri, [{"text": '#insert "#enable(public); generated::()->s32{return 42;}"; answer::()->s32{return generated();}'}])
         self.assertEqual(self.client.diagnostics(uri, 2), [])
 
     def test_comptime_output_and_budget_preserve_protocol(self):
@@ -187,12 +187,12 @@ class CompilerLsp(unittest.TestCase):
     def test_unsaved_import_changes_and_close_restore_disk(self):
         module = self.root / "new/Module/module.glo"
         module.parent.mkdir(parents=True)
-        module.write_text('#public number::()->s32{return 42;}')
-        module_uri, errors = self.open("new/Module/module.glo", '#public number::()->s32{return 7;}')
+        module.write_text('#enable(public);\n\nnumber::()->s32{return 42;}')
+        module_uri, errors = self.open("new/Module/module.glo", '#enable(public);\n\nnumber::()->s32{return 7;}')
         self.assertEqual(errors, [])
         uri, errors = self.open("main.glo", '#import "./new/Module"; answer::()->s32{return number();}')
         self.assertEqual(errors, [])
-        self.client.change(module_uri, [{"text": '#public number::()->s32{return absent;}'}])
+        self.client.change(module_uri, [{"text": '#enable(public);\n\nnumber::()->s32{return absent;}'}])
         self.client.diagnostics(module_uri, 2)
         errors = self.pull(uri)
         self.assertTrue(any("absent" in d["message"] for d in errors))
@@ -202,7 +202,7 @@ class CompilerLsp(unittest.TestCase):
         self.assertEqual(self.pull(uri), [])
 
     def test_navigation_formatting_and_incomplete_buffers(self):
-        source = '#public square::(x:s32)->s32{return x*x;}\nanswer::()->s32{return square(6)+6;}\n'
+        source = '#enable(public);\n\nsquare::(x:s32)->s32{return x*x;}\n\n#disable(public);\n\nanswer::()->s32{return square(6)+6;}\n'
         uri, errors = self.open("editor.glo", source)
         self.assertEqual(errors, [])
         definition = self.client.request("textDocument/definition", {
@@ -246,7 +246,7 @@ class CompilerLsp(unittest.TestCase):
             self.assertEqual(location["range"], source_range(generated, name))
 
     def test_generated_function_type_navigation_and_rename(self):
-        generated = '#public generated::(x:u8)->u8{return x;} #public Box::struct{value:u8;}'
+        generated = '#enable(public);\n\ngenerated::(x:u8)->u8{return x;} Box::struct{value:u8;}'
         source = ('#insert ' + json.dumps(generated) + ';\n'
                   'answer::()->u8 { box:Box; n:=generated(1); return generated(n)+box.value; }')
         uri, errors = self.open("generated.glo", source)
@@ -272,7 +272,7 @@ class CompilerLsp(unittest.TestCase):
         self.assertIn("#insert", error["error"]["message"])
 
     def test_generated_partial_snapshot_and_invalidation(self):
-        source = '#insert "#public old_name::()->s32{return 1;}";\nanswer::()->s32{return absent;}'
+        source = '#insert "#enable(public); old_name::()->s32{return 1;}";\nanswer::()->s32{return absent;}'
         uri, errors = self.open("partial.glo", source)
         self.assertTrue(errors)
         self.assertIn("old_name", self.labels(uri, source, "absent"))
@@ -290,7 +290,7 @@ class CompilerLsp(unittest.TestCase):
         self.assertNotIn("old_name", names)
 
     def test_generated_import_visibility_aliases_and_dependency_change(self):
-        module_source = '#insert "#public generated::()->s32{return 1;} secret::()->s32{return 2;}";\nlocal::()->s32{return secret();}'
+        module_source = '#insert "#enable(public); generated::()->s32{return 1;} #disable(public); secret::()->s32{return 2;}";\nlocal::()->s32{return secret();}'
         module_uri, errors = self.open("module.glo", module_source)
         self.assertEqual(errors, [])
         self.assertIn("secret", self.labels(module_uri, module_source, "secret();", offset=3))
@@ -326,7 +326,7 @@ class CompilerLsp(unittest.TestCase):
 
     def test_generated_globals_and_inherited_module_visibility(self):
         generated = 'constant::42; global:s32=7;'
-        module_source = '#public { #insert ' + json.dumps(generated) + '; }'
+        module_source = '#enable(public);\n#insert ' + json.dumps(generated) + ';'
         module_uri, errors = self.open("globals.glo", module_source)
         self.assertEqual(errors, [])
         source = 'M::#import "./globals.glo"; answer::()->s32{return M.global+M.constant;}'

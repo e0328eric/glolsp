@@ -222,8 +222,13 @@ class SemanticLspTests(unittest.TestCase):
 
     def test_cross_file_exports_and_alias_member_resolution(self):
         dependency = self.write("types.glo", (
-            "#public Point :: struct { x: ssize; y: ssize; }\n"
-            "#public create :: () -> Point { return .{ .x = 1, .y = 2 }; }\n"
+            "#enable(public);\n"
+            "\n"
+            "Point :: struct { x: ssize; y: ssize; }\n"
+            "create :: () -> Point { return .{ .x = 1, .y = 2 }; }\n"
+            "\n"
+            "#disable(public);\n"
+            "\n"
             "secret :: 1;\n"
         ))
         self.write("module.glo", '#export "types.glo";\n')
@@ -302,15 +307,21 @@ class SemanticLspTests(unittest.TestCase):
             "    style: Path_Style = .Native, allocator: Allocator = .{}) -> str {\n"
             "    return base;\n"
             "}\n"
-            "Path ::: #public {\n"
+            "\n"
+            "#enable(public);\n"
+            "\n"
+            "Path ::: {\n"
             "    joined :: (*const #self, parts: ...str, allocator: Allocator = .{}) -> str {\n"
             "        copied := parts; first := parts[0];\n"
             "        return path_resolve_parts(first, parts, #self.style, allocator);\n"
             "    }\n"
             "}\n"
+            "\n"
+            "#disable(public);\n"
+            "\n"
             "main :: () {\n"
             "    path: Path; allocator: Allocator;\n"
-            '    path.joined("one", "two", .allocator = allocator);\n'
+            "    path.joined(\"one\", \"two\", .allocator = allocator);\n"
             "    path.joined(.allocator = allocator);\n"
             "}\n"
         ))
@@ -379,13 +390,19 @@ class SemanticLspTests(unittest.TestCase):
         uri = self.write("main.glo", (
             "Leaf :: struct { value: ssize; }\n"
             "Box :: struct { item: $T; }\n"
-            "Leaf ::: #public {\n"
+            "\n"
+            "#enable(public);\n"
+            "\n"
+            "Leaf ::: {\n"
             "    get :: (*const #self) -> ssize { return #self.value; }\n"
             "    set :: (noalias *#self, value: ssize) { #self.value = value; }\n"
             "}\n"
-            "Box($T) ::: #public {\n"
+            "Box($T) ::: {\n"
             "    read :: (*const #self) -> T { return #self.item; }\n"
             "}\n"
+            "\n"
+            "#disable(public);\n"
+            "\n"
             "main :: () {\n"
             "    leaf: Leaf; pointer := &leaf; pointer.set(7);\n"
             "    Leaf.set(pointer, 9); number := pointer.get();\n"
@@ -641,7 +658,7 @@ class SemanticLspTests(unittest.TestCase):
                 }])
 
     def test_references_and_rename_include_unopened_workspace_files(self):
-        declaration = self.write("types.glo", "#public Shared :: struct { value: ssize; }\n")
+        declaration = self.write("types.glo", "#enable(public);\n\nShared :: struct { value: ssize; }\n")
         first = self.write("first.glo", '#import "types.glo";\nfirst: Shared;\n')
         second = self.write("second.glo", '#import "types.glo";\nsecond: Shared;\n')
         self.initialize()
@@ -670,7 +687,7 @@ class SemanticLspTests(unittest.TestCase):
         ])
 
     def test_configured_directory_module_and_import_document_links(self):
-        module = self.write("modules/Shapes/module.glo", "#public Square :: struct {}\n")
+        module = self.write("modules/Shapes/module.glo", "#enable(public);\n\nSquare :: struct {}\n")
         caller = self.write("main.glo", '#import "Shapes";\nshape: Square;\n')
         self.initialize(importPaths=[str(self.root / "modules")])
         self.open(caller)
@@ -802,7 +819,7 @@ class SemanticLspTests(unittest.TestCase):
         self.open(caller)
         self.assertEqual(self.completion_names(caller, '"Fresh'), set())
         module = (self.root / "Fresh" / "module.glo").as_uri()
-        self.open(module, "#public value :: 1;\n")
+        self.open(module, "#enable(public);\n\nvalue :: 1;\n")
         self.assertEqual(self.completion_names(caller, '"Fresh'), {"Fresh", "Fresh/"})
         self.client.notify("textDocument/didClose", {"textDocument": {"uri": module}})
         self.assertEqual(self.completion_names(caller, '"Fresh'), set())
@@ -888,11 +905,19 @@ class SemanticLspTests(unittest.TestCase):
 
     def test_imported_typeclass_operations_follow_exports_and_aliases(self):
         dependency = self.write("modules/Errors.glo", (
-            "#public Error :: typeclass (E: type) {\n"
+            "#enable(public);\n"
+            "\n"
+            "Error :: typeclass (E: type) {\n"
             "    report_error :: (error: E) -> void;\n"
             "}\n"
+            "\n"
+            "#disable(public);\n"
+            "\n"
             "Hidden :: typeclass (T: type) { hidden_operation :: (value: T); }\n"
-            "#public Record :: struct { field: ssize; }\n"
+            "\n"
+            "#enable(public);\n"
+            "\n"
+            "Record :: struct { field: ssize; }\n"
         ))
         self.write("modules/Facade/module.glo", '#export "../Errors.glo";\n')
         caller = self.write("main.glo", (
@@ -926,9 +951,17 @@ class SemanticLspTests(unittest.TestCase):
 
     def test_typeclass_imports_preserve_visibility_and_export_boundaries(self):
         self.write("modules/Dependency.glo", (
-            "#public Public :: typeclass (T: type) { public_operation :: (value: T); }\n"
+            "#enable(public);\n"
+            "\n"
+            "Public :: typeclass (T: type) { public_operation :: (value: T); }\n"
+            "\n"
+            "#disable(public);\n"
+            "\n"
             "Private :: typeclass (T: type) { private_operation :: (value: T); }\n"
-            "#public(unit) Unit :: typeclass (T: type) { unit_operation :: (value: T); }\n"
+            "\n"
+            "#enable(public,unit);\n"
+            "\n"
+            "Unit :: typeclass (T: type) { unit_operation :: (value: T); }\n"
         ))
         self.write("modules/Wrapper.glo", '#import "Dependency";\n')
         caller = self.write("main.glo", (
@@ -1158,7 +1191,7 @@ class SemanticLspTests(unittest.TestCase):
         }])
 
     def test_auto_import_quick_fix_adds_a_relative_load_for_a_public_type(self):
-        self.write("types.glo", "#public Missing_Type :: struct {}\n")
+        self.write("types.glo", "#enable(public);\n\nMissing_Type :: struct {}\n")
         uri = self.write("main.glo", "item: Missing_Type;\n")
         self.initialize()
         self.open(uri)
@@ -1202,15 +1235,15 @@ class SemanticLspTests(unittest.TestCase):
         self.assertNotIn("\n    value", edits[0]["newText"])
 
     def test_watched_disk_changes_and_open_overlay_precedence(self):
-        dependency = self.write("dependency.glo", "#public Data :: struct { disk: ssize; }\n")
+        dependency = self.write("dependency.glo", "#enable(public);\n\nData :: struct { disk: ssize; }\n")
         caller = self.write("main.glo", '#import "dependency.glo";\nmain :: () { d: Data; d.; }\n')
         self.initialize()
         self.open(caller)
         self.assertIn("disk", self.completion_names(caller, "d."))
-        overlay = "#public Data :: struct { overlay: ssize; }\n"
+        overlay = "#enable(public);\n\nData :: struct { overlay: ssize; }\n"
         self.open(dependency, overlay)
         self.assertIn("overlay", self.completion_names(caller, "d."))
-        self.write("dependency.glo", "#public Data :: struct { changed: ssize; }\n")
+        self.write("dependency.glo", "#enable(public);\n\nData :: struct { changed: ssize; }\n")
         self.client.notify("workspace/didChangeWatchedFiles", {
             "changes": [{"uri": dependency, "type": 2}],
         })
@@ -1226,7 +1259,7 @@ class SemanticLspTests(unittest.TestCase):
         self.initialize()
         self.open(caller)
         self.assertEqual(self.at("textDocument/definition", caller, "Missing"), [])
-        self.open(missing, "#public Missing :: struct {}\n")
+        self.open(missing, "#enable(public);\n\nMissing :: struct {}\n")
         self.assertEqual(self.at("textDocument/definition", caller, "Missing")[0]["uri"], missing)
         self.client.notify("textDocument/didClose", {"textDocument": {"uri": missing}})
         self.assertEqual(self.at("textDocument/definition", caller, "Missing"), [])
@@ -1252,15 +1285,21 @@ class SemanticLspTests(unittest.TestCase):
 
     def test_signature_help_skips_the_bound_receiver_and_preserves_module_arguments(self):
         self.write("numbers.glo", (
-            "#public sum :: (left: ssize, right: ssize) -> ssize { return left + right; }\n"
+            "#enable(public);\n\nsum :: (left: ssize, right: ssize) -> ssize { return left + right; }\n"
         ))
         uri = self.write("main.glo", (
             'Numbers :: #import "numbers.glo";\n'
-            "Point :: struct { value: ssize; }\n"
-            "Point ::: #public {\n"
-            "    add :: (#self, x: ssize, y: ssize) -> ssize { return x + y; }\n"
-            "}\n"
-            "main :: () { point: Point; point.add(1, 2); Numbers.sum(1, 2); }\n"
+            'Point :: struct { value: ssize; }\n'
+            '\n'
+            '#enable(public);\n'
+            '\n'
+            'Point ::: {\n'
+            '    add :: (#self, x: ssize, y: ssize) -> ssize { return x + y; }\n'
+            '}\n'
+            '\n'
+            '#disable(public);\n'
+            '\n'
+            'main :: () { point: Point; point.add(1, 2); Numbers.sum(1, 2); }\n'
         ))
         self.initialize()
         self.open(uri)
@@ -1275,7 +1314,7 @@ class SemanticLspTests(unittest.TestCase):
                 self.assertEqual(label.split(":", 1)[0].strip(), expected)
 
     def test_unopened_unicode_file_workspace_symbols_and_encoded_definition_uri(self):
-        dependency = self.write("한 글#%.glo", "#public Unicode_Type :: struct {}\n")
+        dependency = self.write("한 글#%.glo", "#enable(public);\n\nUnicode_Type :: struct {}\n")
         caller = self.write("main.glo", '#import "한 글#%.glo";\nvalue: Unicode_Type;\n')
         self.initialize()
         symbols = self.client.request("workspace/symbol", {"query": "Unicode_Type"})
@@ -1289,7 +1328,8 @@ class SemanticLspTests(unittest.TestCase):
         self.write("danger.glo", (
             '#import "File_System/File";\n'
             f'#comptime {{ _ := write_file("{marker}", "executed"); }}\n'
-            "#public Unexecuted :: 1;\n"
+            "#enable(public);\n"
+            "Unexecuted :: 1;\n"
         ))
         uri = self.write("main.glo", '#import "danger.glo";\nvalue :: Unexecuted;\n')
         self.initialize()

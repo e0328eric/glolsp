@@ -5,7 +5,9 @@
 #import "model.glo";
 #import "String_Builder";
 
-#public write_resolved_semantic_tokens :: (
+#enable(public);
+
+write_resolved_semantic_tokens :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,

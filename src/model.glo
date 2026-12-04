@@ -2,7 +2,7 @@
 #export "language.glo";
 #import "language.glo";
 
-#public {
+#enable(public);
 
 // Avoid the reflection enum's Struct/Union spellings in derive expansion.
 Syntax_Kind :: enum {
@@ -388,6 +388,4 @@ symbol_index_named :: (
     );
     while i >= 0 && syntax.symbols[i].name != name i = index.named_next[i];
     return i;
-}
-
 }

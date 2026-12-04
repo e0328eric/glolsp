@@ -8,7 +8,9 @@
 #import "File_System/Path";
 #import "Memory/Ownership";
 
-#public Analysis_Type_View :: struct {
+#enable(public);
+
+Analysis_Type_View :: struct {
     kind: Type_Kind;
     name: str;
     symbol: Symbol_Id;
@@ -20,7 +22,7 @@
     arguments: []const Type_Id;
 }
 
-#public analysis_type_view :: (workspace: *const Workspace, id: Type_Id) -> Analysis_Type_View {
+analysis_type_view :: (workspace: *const Workspace, id: Type_Id) -> Analysis_Type_View {
     value := &workspace.types[id];
     return .{
         .kind = value.kind,
@@ -35,17 +37,17 @@
     };
 }
 
-#public analysis_same_symbol :: (a: Symbol_Id, b: Symbol_Id) -> bool {
+analysis_same_symbol :: (a: Symbol_Id, b: Symbol_Id) -> bool {
     return a.file >= 0 && a.file == b.file && a.symbol >= 0 && a.symbol == b.symbol;
 }
 
-#public analysis_valid :: (workspace: *const Workspace, symbol: Symbol_Id) -> bool {
+analysis_valid :: (workspace: *const Workspace, symbol: Symbol_Id) -> bool {
     return symbol.file >= 0 && symbol.file < workspace.files.count &&
         workspace.files[symbol.file].active && symbol.symbol >= 0 &&
         symbol.symbol < workspace.files[symbol.file].syntax.symbols.count;
 }
 
-#public analysis_text :: (workspace: *const Workspace, file: ssize, node: ssize) -> str {
+analysis_text :: (workspace: *const Workspace, file: ssize, node: ssize) -> str {
     if node < 0 || node >= workspace.files[file].syntax.nodes.count return "";
     syntax := &workspace.files[file].syntax;
     token := syntax.nodes[node].token;
@@ -54,7 +56,7 @@
     return syntax.source.substring(span.start, span.end);
 }
 
-#public analysis_new_type :: (
+analysis_new_type :: (
     workspace: *Workspace,
     kind: Type_Kind,
     name: str = "",
@@ -84,19 +86,19 @@
     return workspace.types.count - 1;
 }
 
-#public analysis_builtin :: (workspace: *Workspace, name: str) -> Type_Id {
+analysis_builtin :: (workspace: *Workspace, name: str) -> Type_Id {
     if language_builtin_type(name) return analysis_new_type(workspace, .Builtin, name);
     return 0;
 }
 
-#public analysis_import_target :: (workspace: *const Workspace, file: ssize, index: ssize) -> ssize {
+analysis_import_target :: (workspace: *const Workspace, file: ssize, index: ssize) -> ssize {
     for edge: workspace.files[file].imports.view() {
         if edge.declaration == index return edge.target;
     }
     return -1;
 }
 
-#public analysis_same_unit :: (
+analysis_same_unit :: (
     workspace: *const Workspace,
     file: ssize,
     target: ssize,
@@ -106,7 +108,7 @@
         workspace.unit_owners[file] == workspace.unit_owners[target];
 }
 
-#public analysis_initialize_units :: (workspace: *Workspace) {
+analysis_initialize_units :: (workspace: *Workspace) {
     workspace.unit_owners.free();
     for i: 0..workspace.files.count workspace.unit_owners.push(i);
     standard: ssize = -1;
@@ -132,13 +134,13 @@
     }
 }
 
-#public Analysis_Call_Argument :: struct {
+Analysis_Call_Argument :: struct {
     value: ssize = -1;
     label: ssize = -1;
     name: str;
 }
 
-#public analysis_call_argument :: (
+analysis_call_argument :: (
     workspace: *const Workspace,
     file: ssize,
     node: ssize,
@@ -160,7 +162,7 @@
     return result;
 }
 
-#public analysis_parameter_symbol :: (
+analysis_parameter_symbol :: (
     workspace: *const Workspace,
     procedure: Type_Id,
     index: ssize,
@@ -183,7 +185,7 @@
     return .{};
 }
 
-#public analysis_variadic_parameter :: (workspace: *const Workspace, procedure: Type_Id) -> ssize {
+analysis_variadic_parameter :: (workspace: *const Workspace, procedure: Type_Id) -> ssize {
     for i: 0..workspace.types[procedure].parameters.count {
         id := analysis_parameter_symbol(workspace, procedure, i);
         if id.symbol < 0 continue;
@@ -193,7 +195,7 @@
     return -1;
 }
 
-#public analysis_call_parameter :: (
+analysis_call_parameter :: (
     workspace: *const Workspace,
     procedure: Type_Id,
     name: str,
@@ -212,7 +214,7 @@
     return position;
 }
 
-#public analysis_call_expected_type :: (
+analysis_call_expected_type :: (
     workspace: *const Workspace,
     file: ssize,
     procedure: Type_Id,
@@ -233,7 +235,7 @@
     return workspace.types[expected].element;
 }
 
-#public analysis_call_receiver_offset :: (
+analysis_call_receiver_offset :: (
     workspace: *Workspace,
     file: ssize,
     callee: ssize,
@@ -275,7 +277,7 @@
 
 // Typeclass operations share their owner's enclosing namespace. Parameters and
 // declarations inside an operation's body retain their ordinary lexical scope.
-#public analysis_typeclass_owner :: (syntax: *const Parsed_File, symbol: ssize) -> ssize {
+analysis_typeclass_owner :: (syntax: *const Parsed_File, symbol: ssize) -> ssize {
     declaration := syntax.symbols[symbol];
     owner := declaration.parent_symbol;
     if declaration.name == "_" || owner < 0 || declaration.node < 0 ||
@@ -287,7 +289,7 @@
     return owner;
 }
 
-#public analysis_export_owner :: (syntax: *const Parsed_File, symbol: ssize) -> ssize {
+analysis_export_owner :: (syntax: *const Parsed_File, symbol: ssize) -> ssize {
     declaration := syntax.symbols[symbol];
     if declaration.name == "_" return -1;
     if declaration.scope == 0 && declaration.parent_symbol < 0 return symbol;
@@ -299,7 +301,7 @@
 
 // Module boundaries expose public declarations and their typeclass operations;
 // only explicit exports are transitive.
-#public analysis_exported :: (
+analysis_exported :: (
     workspace: *const Workspace,
     file: ssize,
     name: str,
@@ -347,7 +349,7 @@
 }
 
 // Whether `scope` is inside a procedure body or parameter list.
-#public analysis_in_procedure :: (syntax: *const Parsed_File, scope: ssize) -> bool {
+analysis_in_procedure :: (syntax: *const Parsed_File, scope: ssize) -> bool {
     current := scope;
     while current >= 0 && current < syntax.scopes.count {
         if analysis_procedure_scope(syntax, current) return true;
@@ -359,13 +361,13 @@
 // A local procedure or lambda is not a closure. It sees the procedures and
 // types declared in the blocks around it, but not the enclosing procedure's
 // variables, parameters or value constants.
-#public analysis_outer_visible :: (kind: s32) -> bool {
+analysis_outer_visible :: (kind: s32) -> bool {
     return kind == 12 || kind == 6 || kind == 23 || kind == 10 || kind == 11;
 }
 
 // Whether a local declared in a block is visible at `offset`. It is visible
 // after its initializer, so `x := x.count` reads an outer `x`.
-#public analysis_local_ready :: (syntax: *const Parsed_File, symbol: ssize, offset: ssize) -> bool {
+analysis_local_ready :: (syntax: *const Parsed_File, symbol: ssize, offset: ssize) -> bool {
     declaration := syntax.symbols[symbol];
     if offset == declaration.selection_start return true;
     if declaration.selection_start > offset return false;
@@ -376,7 +378,7 @@
 }
 
 // The innermost scope whose range contains `offset`.
-#public analysis_scope_at :: (syntax: *const Parsed_File, offset: ssize) -> ssize {
+analysis_scope_at :: (syntax: *const Parsed_File, offset: ssize) -> ssize {
     scope: ssize = 0;
     for i: 0..syntax.scopes.count {
         candidate := syntax.scopes[i];
@@ -387,7 +389,7 @@
 
 // The first operation named `name` of a typeclass declared in `scope`, or -1.
 // Typeclass operations share their owner's enclosing namespace.
-#public analysis_typeclass_operation :: (
+analysis_typeclass_operation :: (
     syntax: *const Parsed_File,
     symbols: *const Symbol_Index,
     scope: ssize,
@@ -416,7 +418,7 @@
     return found;
 }
 
-#public analysis_lookup :: (
+analysis_lookup :: (
     workspace: *const Workspace,
     file: ssize,
     scope: ssize,
@@ -483,7 +485,7 @@
     return .{};
 }
 
-#public analysis_procedure_scope :: (syntax: *const Parsed_File, scope: ssize) -> bool {
+analysis_procedure_scope :: (syntax: *const Parsed_File, scope: ssize) -> bool {
     if scope < 0 || scope >= syntax.scopes.count return false;
     owner := syntax.scopes[scope].owner;
     return owner >= 0 && owner < syntax.nodes.count && syntax.nodes[owner].kind == .Procedure;
@@ -491,7 +493,7 @@
 
 // Whether `scope` encloses `from` without leaving the innermost procedure:
 // a nested procedure sees neither its parent's locals nor its `using`s.
-#public analysis_local_scope :: (syntax: *const Parsed_File, from: ssize, scope: ssize) -> bool {
+analysis_local_scope :: (syntax: *const Parsed_File, from: ssize, scope: ssize) -> bool {
     current := from;
     while current >= 0 && current < syntax.scopes.count {
         if current == scope return true;
@@ -503,7 +505,7 @@
 
 // The struct, or pointer to one, that `usings[index]` opens for a bare name
 // at `offset` in `scope`; 0 when that `using` is not in effect there.
-#public analysis_using_owner :: (
+analysis_using_owner :: (
     workspace: *Workspace,
     file: ssize,
     scope: ssize,
@@ -533,7 +535,7 @@
 // The field a bare `name` denotes through a `using` parameter of the innermost
 // procedure or an earlier `using` statement around it; the latest wins.
 // `owner` receives the type the field is read from.
-#public analysis_using_field :: (
+analysis_using_field :: (
     workspace: *Workspace,
     file: ssize,
     scope: ssize,
@@ -558,7 +560,7 @@
 // Whether a lexically found declaration shadows `using` fields. As in the
 // compiler, the procedure's locals and top-level values do; type names and
 // members of an enclosing aggregate do not.
-#public analysis_precedes_using :: (
+analysis_precedes_using :: (
     workspace: *const Workspace,
     file: ssize,
     scope: ssize,
@@ -572,7 +574,7 @@
     return analysis_export_owner(syntax, symbol.symbol) >= 0;
 }
 
-#public analysis_bind :: (workspace: *Workspace, file: ssize, node: ssize, symbol: Symbol_Id) {
+analysis_bind :: (workspace: *Workspace, file: ssize, node: ssize, symbol: Symbol_Id) {
     if node < 0 || !analysis_valid(workspace, symbol) return;
     if workspace.files[symbol.file].syntax.symbols[symbol.symbol].name == "_" return;
     token := workspace.files[file].syntax.nodes[node].token;
@@ -580,7 +582,7 @@
         workspace.files[file].semantic.bindings[token] = symbol;
 }
 
-#public analysis_inherent_node :: (
+analysis_inherent_node :: (
     workspace: *const Workspace,
     file: ssize,
     symbol: ssize,
@@ -607,7 +609,7 @@
     return -1;
 }
 
-#public analysis_inherent_owner :: (
+analysis_inherent_owner :: (
     workspace: *Workspace,
     file: ssize,
     symbol: ssize,
@@ -618,7 +620,7 @@
     return analysis_expression_type(workspace, file, target);
 }
 
-#public analysis_owner_type :: (
+analysis_owner_type :: (
     workspace: *Workspace,
     file: ssize,
     scope: ssize,
@@ -643,7 +645,7 @@
     return 0;
 }
 
-#public analysis_type_identifier :: (
+analysis_type_identifier :: (
     workspace: *Workspace,
     file: ssize,
     node: ssize,
@@ -713,7 +715,7 @@
     return 0;
 }
 
-#public analysis_instance :: (
+analysis_instance :: (
     workspace: *Workspace,
     original: Type_Id,
     arguments: []const Type_Id,
@@ -737,7 +739,7 @@
 }
 
 // The first token that starts at or after `offset`.
-#public analysis_first_token :: (language: *const Language_Analysis, offset: ssize) -> ssize {
+analysis_first_token :: (language: *const Language_Analysis, offset: ssize) -> ssize {
     low: ssize = 0;
     high := language.tokens.count;
     while low < high {
@@ -748,7 +750,7 @@
     return low;
 }
 
-#public analysis_parameter_names :: (
+analysis_parameter_names :: (
     workspace: *const Workspace,
     owner: Symbol_Id,
 ) -> [..]str {
@@ -800,7 +802,7 @@
     return names;
 }
 
-#public analysis_substitute :: (
+analysis_substitute :: (
     workspace: *Workspace,
     type_id: Type_Id,
     names: []const str,
@@ -871,7 +873,7 @@
     return type_id;
 }
 
-#public analysis_member :: (
+analysis_member :: (
     workspace: *Workspace,
     base: Type_Id,
     name: str,
@@ -920,7 +922,7 @@
     return .{};
 }
 
-#public analysis_member_type :: (
+analysis_member_type :: (
     workspace: *Workspace,
     base: Type_Id,
     symbol: Symbol_Id,
@@ -937,7 +939,7 @@
     return analysis_substitute(workspace, result, names.view(), value.arguments);
 }
 
-#public analysis_builtin_member_type :: (
+analysis_builtin_member_type :: (
     workspace: *Workspace,
     type_id: Type_Id,
     name: str,
@@ -959,7 +961,7 @@
     return 0;
 }
 
-#public analysis_literal :: (workspace: *Workspace, file: ssize, node: ssize) -> Type_Id {
+analysis_literal :: (workspace: *Workspace, file: ssize, node: ssize) -> Type_Id {
     syntax := &workspace.files[file].syntax;
     expression := syntax.nodes[node];
     if expression.token < 0 return 0;
@@ -983,7 +985,7 @@
     return 0;
 }
 
-#public analysis_wrapper_type :: (
+analysis_wrapper_type :: (
     workspace: *Workspace,
     file: ssize,
     node: ssize,
@@ -1004,7 +1006,7 @@
     return analysis_instance(workspace, base, arguments);
 }
 
-#public analysis_generic_match :: (
+analysis_generic_match :: (
     workspace: *const Workspace,
     pattern: Type_Id,
     actual: Type_Id,
@@ -1053,7 +1055,7 @@
 }
 
 // Recognize literal dimensions and simple constant aliases without evaluating user code.
-#public analysis_matrix_dimension :: (
+analysis_matrix_dimension :: (
     workspace: *Workspace,
     file: ssize,
     node: ssize,
@@ -1081,14 +1083,14 @@
     return result;
 }
 
-#public analysis_matrix_shape_matches :: (left: Analysis_Type_View, right: Analysis_Type_View) -> bool {
+analysis_matrix_shape_matches :: (left: Analysis_Type_View, right: Analysis_Type_View) -> bool {
     return (left.matrix_rows < 0 || right.matrix_rows < 0 || left.matrix_rows == right.matrix_rows) &&
         (
             left.matrix_columns < 0 || right.matrix_columns < 0 || left.matrix_columns == right.matrix_columns
         );
 }
 
-#public analysis_call_result :: (
+analysis_call_result :: (
     workspace: *Workspace,
     file: ssize,
     node: ssize,
@@ -1159,7 +1161,7 @@
     return analysis_substitute(workspace, value.return_type, names.view(), types.view());
 }
 
-#public analysis_contextual_aggregate :: (
+analysis_contextual_aggregate :: (
     workspace: *Workspace,
     file: ssize,
     node: ssize,
@@ -1193,7 +1195,7 @@
     }
 }
 
-#public analysis_select_overload :: (
+analysis_select_overload :: (
     workspace: *Workspace,
     file: ssize,
     node: ssize,
@@ -1274,7 +1276,7 @@
     return best;
 }
 
-#public analysis_slice_index :: (workspace: *const Workspace, file: ssize, node: ssize) -> bool {
+analysis_slice_index :: (workspace: *const Workspace, file: ssize, node: ssize) -> bool {
     current := node;
     for depth: 0..64 {
         if current < 0 return false;
@@ -1290,6 +1292,8 @@
     return false;
 }
 
+#disable(public);
+
 // Typing recurses once per nesting level, and the main thread's stack must
 // survive any valid program. Long left-nested chains are typed bottom-up;
 // other deep nesting is left unknown past this budget.
@@ -1297,10 +1301,14 @@ ANALYSIS_DEPTH_LIMIT :: 192;
 ANALYSIS_SPINE_LIMIT :: 32;
 #thread_local analysis_depth: ssize;
 
+#enable(public);
+
 // Nodes typed through their left operand: `a + b`, `a.b`, `f(x)` and `a[i]`.
-#public analysis_left_spine :: (kind: Syntax_Kind) -> bool {
+analysis_left_spine :: (kind: Syntax_Kind) -> bool {
     return kind == .Binary || kind == .Member || kind == .Call || kind == .Index;
 }
+
+#disable(public);
 
 // Type the untyped part of a long left spine, deepest operand first, so
 // each step finds its left operand cached.
@@ -1330,7 +1338,9 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     }
 }
 
-#public analysis_expression_type :: (
+#enable(public);
+
+analysis_expression_type :: (
     workspace: *Workspace,
     file: ssize,
     node: ssize,
@@ -1576,7 +1586,7 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     return result;
 }
 
-#public analysis_type :: (workspace: *Workspace, id: Symbol_Id) -> Type_Id {
+analysis_type :: (workspace: *Workspace, id: Symbol_Id) -> Type_Id {
     if !analysis_valid(workspace, id) return 0;
     cached := workspace.files[id.file].semantic.symbol_types[id.symbol];
     if cached >= 0 return cached;
@@ -1684,11 +1694,11 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     return result;
 }
 
-#public analysis_clear_file :: (semantics: *File_Semantics) {
+analysis_clear_file :: (semantics: *File_Semantics) {
     file_semantics_free(semantics);
 }
 
-#public analysis_initialize_file :: (workspace: *Workspace, file: ssize) {
+analysis_initialize_file :: (workspace: *Workspace, file: ssize) {
     analysis_clear_file(&workspace.files[file].semantic);
     syntax := &workspace.files[file].syntax;
     semantics := &workspace.files[file].semantic;
@@ -1705,7 +1715,7 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     symbol_index_build(&semantics.index, syntax);
 }
 
-#public analysis_numeric :: (name: str) -> bool {
+analysis_numeric :: (name: str) -> bool {
     if name == {
     case "rune", "ssize", "usize", "f16", "f32", "f64", "f80", "f128",
     "c32", "c64", "c128", "c160", "c256", "int8_t", "int16_t", "int32_t",
@@ -1716,7 +1726,7 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     }
 }
 
-#public analysis_compatible :: (workspace: *const Workspace, expected: Type_Id, actual: Type_Id) -> bool {
+analysis_compatible :: (workspace: *const Workspace, expected: Type_Id, actual: Type_Id) -> bool {
     if expected <= 0 || actual <= 0 || expected == actual return true;
     left := analysis_type_view(workspace, expected);
     right := analysis_type_view(workspace, actual);
@@ -1739,7 +1749,7 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     return true;
 }
 
-#public analysis_suppress_diagnostics :: (
+analysis_suppress_diagnostics :: (
     syntax: *const Parsed_File,
     node: ssize,
     roles: *[..]s32,
@@ -1759,7 +1769,7 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     }
 }
 
-#public analysis_add_diagnostic :: (
+analysis_add_diagnostic :: (
     workspace: *Workspace,
     file: ssize,
     start: ssize,
@@ -1778,7 +1788,7 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     );
 }
 
-#public analysis_matrix_diagnostics :: (workspace: *Workspace, file: ssize, index: ssize) {
+analysis_matrix_diagnostics :: (workspace: *Workspace, file: ssize, index: ssize) {
     node := workspace.files[file].syntax.nodes[index];
     expected := workspace.files[file].semantic.node_types[index];
     if expected <= 0 return;
@@ -1834,7 +1844,7 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     }
 }
 
-#public analysis_diagnostics :: (workspace: *Workspace, file: ssize) {
+analysis_diagnostics :: (workspace: *Workspace, file: ssize) {
     syntax := &workspace.files[file].syntax;
     if !workspace.files[file].open return;
     symbols := &workspace.files[file].semantic.index;
@@ -2014,7 +2024,7 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     }
 }
 
-#public analysis_eager_file :: (workspace: *const Workspace, file: ssize) -> bool {
+analysis_eager_file :: (workspace: *const Workspace, file: ssize) -> bool {
     if !workspace_file_relevant(workspace, file) return false;
     document := &workspace.files[file];
     if document.open return true;
@@ -2024,6 +2034,8 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
     return workspace.std_path.count == 0 ||
         !path_lexically_contains(workspace.std_path, document.path);
 }
+
+#disable(public);
 
 /// Prepare shared type and binding storage once per workspace revision.
 analysis_prepare :: (workspace: *Workspace) {
@@ -2040,9 +2052,11 @@ analysis_prepare :: (workspace: *Workspace) {
     workspace.analyzed_generation = workspace.generation;
 }
 
+#enable(public);
+
 /// Resolve the requested document. Imported types are inferred on demand;
 /// completion and navigation need not visit every expression in the project.
-#public analyze_document :: (workspace: *Workspace, file: ssize) {
+analyze_document :: (workspace: *Workspace, file: ssize) {
     analysis_prepare(workspace);
     if file < 0 || file >= workspace.files.count return;
     if workspace.files[file].semantic.revision == workspace.generation return;
@@ -2069,7 +2083,7 @@ analysis_prepare :: (workspace: *Workspace) {
 }
 
 /// References and rename need bindings from every relevant project document.
-#public analyze_workspace :: (workspace: *Workspace) {
+analyze_workspace :: (workspace: *Workspace) {
     analysis_prepare(workspace);
     for file: 0..workspace.files.count {
         if analysis_eager_file(workspace, file) analyze_document(workspace, file);
@@ -2078,7 +2092,7 @@ analysis_prepare :: (workspace: *Workspace) {
 
 // The token a navigation request names: the one at `offset`, or else the
 // bound token ending there, as with a cursor just after a name.
-#public analysis_token_at :: (workspace: *Workspace, file: ssize, offset: ssize) -> ssize {
+analysis_token_at :: (workspace: *Workspace, file: ssize, offset: ssize) -> ssize {
     analyze_document(workspace, file);
     if file < 0 || file >= workspace.files.count return -1;
     language := &workspace.files[file].syntax.language;
@@ -2094,7 +2108,7 @@ analysis_prepare :: (workspace: *Workspace) {
     return token;
 }
 
-#public analysis_symbol_at :: (
+analysis_symbol_at :: (
     workspace: *Workspace,
     file: ssize,
     offset: ssize,
@@ -2104,13 +2118,13 @@ analysis_prepare :: (workspace: *Workspace) {
     return workspace.files[file].semantic.bindings[token];
 }
 
-#public analysis_push_unique :: (symbols: *[..]Symbol_Id, symbol: Symbol_Id) {
+analysis_push_unique :: (symbols: *[..]Symbol_Id, symbol: Symbol_Id) {
     if symbol.symbol < 0 return;
     for existing: symbols.*.view() if analysis_same_symbol(existing, symbol) return;
     symbols.push(symbol);
 }
 
-#public analysis_collect_exports :: (
+analysis_collect_exports :: (
     workspace: *const Workspace,
     file: ssize,
     public_only: bool,
@@ -2153,7 +2167,7 @@ analysis_prepare :: (workspace: *Workspace) {
     }
 }
 
-#public analysis_visible_symbols :: (
+analysis_visible_symbols :: (
     workspace: *Workspace,
     file: ssize,
     offset: ssize,
@@ -2239,7 +2253,7 @@ analysis_prepare :: (workspace: *Workspace) {
     return result;
 }
 
-#public analysis_push_using_fields :: (
+analysis_push_using_fields :: (
     workspace: *Workspace,
     file: ssize,
     scope: ssize,
@@ -2277,7 +2291,7 @@ analysis_prepare :: (workspace: *Workspace) {
     }
 }
 
-#public analysis_members :: (workspace: *Workspace, type_id: Type_Id) -> [..]Symbol_Id {
+analysis_members :: (workspace: *Workspace, type_id: Type_Id) -> [..]Symbol_Id {
     result: [..]Symbol_Id;
     if type_id <= 0 || type_id >= workspace.types.count return result;
     value := analysis_type_view(workspace, type_id);
@@ -2309,7 +2323,7 @@ analysis_prepare :: (workspace: *Workspace) {
     return result;
 }
 
-#public analysis_members_at :: (
+analysis_members_at :: (
     workspace: *Workspace,
     file: ssize,
     offset: ssize,
@@ -2351,12 +2365,12 @@ analysis_prepare :: (workspace: *Workspace) {
     return result;
 }
 
-#public analysis_type_name :: (workspace: *const Workspace, type_id: Type_Id) -> str {
+analysis_type_name :: (workspace: *const Workspace, type_id: Type_Id) -> str {
     if type_id <= 0 || type_id >= workspace.types.count return "unknown";
     return workspace.types[type_id].name;
 }
 
-#public analysis_write_type :: (
+analysis_write_type :: (
     out: *String_Builder,
     workspace: *const Workspace,
     type_id: Type_Id,
@@ -2412,7 +2426,7 @@ analysis_prepare :: (workspace: *Workspace) {
 
 // Import exact scalar/nominal results; retain structural generic information
 // from the editor graph when a fact only supplies its human-readable name.
-#public analysis_compiler_type :: (workspace: *Workspace, fact: Compiler_Fact) -> Type_Id {
+analysis_compiler_type :: (workspace: *Workspace, fact: Compiler_Fact) -> Type_Id {
     if fact.type_name.count == 0 return 0;
     if analysis_valid(workspace, fact.type_definition) {
         symbol := workspace.files[fact.type_definition.file].syntax.symbols[fact.type_definition.symbol];

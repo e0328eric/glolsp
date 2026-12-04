@@ -12,14 +12,16 @@
 // Every path below is temporary: it lives until the server's next event and is
 // never freed. The workspace copies the std path it keeps.
 
-#public config_file_path :: () -> str {
+#enable(public);
+
+config_file_path :: () -> str {
     #push_allocator(context.temp_allocator);
     if #pattern ?directory = get_config_dir()
         return path_join(directory.to_string(), "glolsp/config.toml");
     return "";
 }
 
-#public config_default_std_path :: () -> str {
+config_default_std_path :: () -> str {
     #push_allocator(context.temp_allocator);
     #if OUT.os == .Windows {
         if #pattern ?directory = get_config_dir()
@@ -30,6 +32,8 @@
     }
     return "";
 }
+
+#disable(public);
 
 config_report :: (path: str, message: str) {
     output := File.stderr();
@@ -112,9 +116,11 @@ config_compiler_field :: (field: *Serialization_Value, file: str) -> str {
     return config_compiler_std_path(compiler);
 }
 
+#enable(public);
+
 /// The std path of the installation `compiler_path` names, or "" when no
 /// usable compiler override exists.
-#public config_std_path :: () -> str {
+config_std_path :: () -> str {
     file := config_file_path();
     if file.count == 0 return "";
     document: Serialization_Document;
@@ -125,14 +131,16 @@ config_compiler_field :: (field: *Serialization_Value, file: str) -> str {
 }
 
 /// The project configuration file the server reads at each workspace root.
-#public CONFIG_PROJECT_FILE :: "glofmt.toml";
+CONFIG_PROJECT_FILE :: "glofmt.toml";
 
 /// Settings from a project's `glofmt.toml`, resolved against its directory.
 /// `std_path` is "" unless the file sets `std_path` or `compiler_path`.
-#public Config_Project :: struct {
+Config_Project :: struct {
     std_path: str;
     module_paths: [..]str;
 }
+
+#disable(public);
 
 config_project_module :: (project: *Config_Project, field: *Serialization_Value, file: str) {
     path := config_path_field(field, file, "module_path");
@@ -142,8 +150,10 @@ config_project_module :: (project: *Config_Project, field: *Serialization_Value,
     project.module_paths.push(path);
 }
 
+#enable(public);
+
 /// The settings of `<root>/glofmt.toml`; empty when the file is missing or invalid.
-#public config_project :: (root: str) -> Config_Project {
+config_project :: (root: str) -> Config_Project {
     #push_allocator(context.temp_allocator);
     project: Config_Project;
     file := path_join(root, CONFIG_PROJECT_FILE);

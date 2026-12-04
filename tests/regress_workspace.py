@@ -87,7 +87,7 @@ class WorkspaceRegressions(unittest.TestCase):
     # L3
     def test_max_files_never_blocks_editor_buffers(self):
         for index in range(30):
-            (self.root / f"scanned_{index}.glo").write_text(f"#public scanned_{index}::{index};\n")
+            (self.root / f"scanned_{index}.glo").write_text(f"#enable(public);\nscanned_{index}::{index};\n")
         client = self.start(options={"scanWorkspace": True, "maxFiles": 5})
         uri = (self.root / "unsaved.glo").as_uri()
         client.open(uri, "answer::()->s32{return missing;}")
@@ -103,7 +103,7 @@ class WorkspaceRegressions(unittest.TestCase):
         uri = (self.root / "insert.glo").as_uri()
 
         def source(index):
-            generated = f"#public generated_{index}::()->s32{{return {index};}}"
+            generated = f"#enable(public); generated_{index}::()->s32{{return {index};}}"
             return f"#insert {json.dumps(generated)};\nanswer::()->s32{{return generated_{index}();}}"
 
         client.open(uri, source(0))
@@ -122,7 +122,7 @@ class WorkspaceRegressions(unittest.TestCase):
     def test_export_of_module_name_is_indexed(self):
         modules = self.root / "modules"
         modules.mkdir()
-        (modules / "Foo.glo").write_text("#public foo_function::()->s32{return 1;}\n")
+        (modules / "Foo.glo").write_text("#enable(public);\n\nfoo_function::()->s32{return 1;}\n")
         project = self.root / "project"
         project.mkdir()
         (project / "reexport.glo").write_text('#export "Foo";\n')
@@ -140,7 +140,7 @@ class WorkspaceRegressions(unittest.TestCase):
     def test_export_completion_offers_modules(self):
         modules = self.root / "modules"
         modules.mkdir()
-        (modules / "Foo.glo").write_text("#public foo_function::()->s32{return 1;}\n")
+        (modules / "Foo.glo").write_text("#enable(public);\n\nfoo_function::()->s32{return 1;}\n")
         project = self.root / "project"
         project.mkdir()
         client = self.start(project, {"importPaths": [str(modules)]})
@@ -181,7 +181,7 @@ class WorkspaceRegressions(unittest.TestCase):
     # F7
     def test_symlinked_root_keeps_editor_spelling(self):
         real, link = self.symlinked_root()
-        (real / "dep.glo").write_text("#public helper::()->s32{return 1;}\n")
+        (real / "dep.glo").write_text("#enable(public);\n\nhelper::()->s32{return 1;}\n")
         source = '#import "./dep.glo";\nx::()->s32{ return helper(); }\n'
         (real / "main.glo").write_text(source)
         client = self.start(link)
@@ -196,7 +196,7 @@ class WorkspaceRegressions(unittest.TestCase):
     # F7: the server must pass the closed URI to workspace_close.
     def test_closing_one_alias_keeps_the_other_open(self):
         real, link = self.symlinked_root()
-        dependency = "#public helper::()->s32{return 1;}\n"
+        dependency = "#enable(public);\n\nhelper::()->s32{return 1;}\n"
         (real / "dep.glo").write_text(dependency)
         source = '#import "./dep.glo";\nx::()->s32{ return helper(); }\n'
         (real / "main.glo").write_text(source)
@@ -208,13 +208,13 @@ class WorkspaceRegressions(unittest.TestCase):
         client.open(canonical, dependency)
         client.open(alias, dependency)
         client.notify("textDocument/didClose", {"textDocument": {"uri": canonical}})
-        client.change(alias, [{"text": "#public renamed::()->s32{return 1;}\n"}], 2)
+        client.change(alias, [{"text": "#enable(public);\n\nrenamed::()->s32{return 1;}\n"}], 2)
         self.assertEqual(client.diagnostics(alias, 2), [])
         errors = client.request("textDocument/diagnostic", {"textDocument": {"uri": main}})["items"]
         self.assertTrue(any("helper" in d["message"] for d in errors), errors)
 
     def module_name_project(self):
-        (self.root / "helpers.glo").write_text("#public helper::()->s32{return 1;}\n")
+        (self.root / "helpers.glo").write_text("#enable(public);\n\nhelper::()->s32{return 1;}\n")
         sub = self.root / "sub"
         sub.mkdir()
         source = '#import "helpers";\nx::()->s32{return helper();}\n'
@@ -258,10 +258,10 @@ class WorkspaceRegressions(unittest.TestCase):
     def test_project_config_module_paths(self):
         modules = self.root / "modules"
         modules.mkdir()
-        (modules / "helpers.glo").write_text("#public helper::()->s32{return 1;}\n")
+        (modules / "helpers.glo").write_text("#enable(public);\n\nhelper::()->s32{return 1;}\n")
         extra = self.root / "extra dir/Nested"
         extra.mkdir(parents=True)
-        (extra / "module.glo").write_text("#public nested::()->s32{return 2;}\n")
+        (extra / "module.glo").write_text("#enable(public);\n\nnested::()->s32{return 2;}\n")
         (self.root / "glofmt.toml").write_text('module_path = ["modules", "extra dir"]\n')
         sub = self.root / "sub"
         sub.mkdir()
@@ -302,7 +302,7 @@ class WorkspaceRegressions(unittest.TestCase):
         installed = default_std()
         standard = self.root / "project std"
         shutil.copytree(installed, standard)
-        (standard / "Configured.glo").write_text("#public Marker::struct{}\n")
+        (standard / "Configured.glo").write_text("#enable(public);\n\nMarker::struct{}\n")
         (self.root / "glofmt.toml").write_text("std_path = 'project std' # literal string\n")
         uri = (self.root / "main.glo").as_uri()
         source = '#import "Configured";\nmain::(){}\n'
@@ -361,7 +361,7 @@ class WorkspaceRegressions(unittest.TestCase):
         for index in range(12):
             directory = self.root / f"d{index:02}"
             directory.mkdir()
-            (directory / f"f{index}.glo").write_text(f"#public scanned_fn_{index}::()->s32{{return 1;}}\n")
+            (directory / f"f{index}.glo").write_text(f"#enable(public);\nscanned_fn_{index}::()->s32{{return 1;}}\n")
         locked = self.root / "d05" / "locked"
         locked.mkdir()
         locked.chmod(0)
@@ -388,7 +388,7 @@ class WorkspaceRegressions(unittest.TestCase):
         environment.pop("GLOSSO_CACHE_DIR", None)
         client = self.start(environment=environment)
         uri = (self.root / "main.glo").as_uri()
-        generated = "#public old_generated::()->s32{return 42;}"
+        generated = "#enable(public);\n\nold_generated::()->s32{return 42;}"
         client.open(uri, f"#insert {json.dumps(generated)};\nanswer::()->s32{{return old_generated();}}")
         self.assertEqual(client.diagnostics(uri, 1), [])
         symbols = client.request("workspace/symbol", {"query": "old_generated"})
@@ -445,7 +445,7 @@ class WorkspaceRegressions(unittest.TestCase):
         for index in range(80):
             path = self.root / f"module_{index}.glo"
             imports = "".join(f'#import "./module_{other}.glo";\n' for other in range(max(0, index - 3), index))
-            path.write_text(f'#import "Io";\n{imports}#public value_{index}::{index};\n')
+            path.write_text(f'#import "Io";\n{imports}#enable(public);\nvalue_{index}::{index};\n')
             files.append(path)
         client = self.start()
         uri = files[-1].as_uri()

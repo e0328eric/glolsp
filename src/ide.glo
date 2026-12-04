@@ -9,22 +9,24 @@
 #import "Format";
 #import "File_System/Path";
 
-#public ide_valid_symbol :: (workspace: *Workspace, id: Symbol_Id) -> bool {
+#enable(public);
+
+ide_valid_symbol :: (workspace: *Workspace, id: Symbol_Id) -> bool {
     return id.file >= 0 && id.file < workspace.files.count && id.symbol >= 0 && id.symbol <
         workspace.files[id.file].syntax.symbols.count;
 }
 
-#public ide_symbol_source :: (workspace: *Workspace, id: Symbol_Id) -> str {
+ide_symbol_source :: (workspace: *Workspace, id: Symbol_Id) -> str {
     if !ide_valid_symbol(workspace, id) return "";
     return workspace.files[id.file].source;
 }
 
-#public ide_write_location :: (out: *String_Builder, workspace: *Workspace, id: Symbol_Id) {
+ide_write_location :: (out: *String_Builder, workspace: *Workspace, id: Symbol_Id) {
     symbol := workspace.files[id.file].syntax.symbols[id.symbol];
     ide_write_occurrence(out, workspace, id.file, symbol.selection_start, symbol.selection_end);
 }
 
-#public ide_write_occurrence :: (
+ide_write_occurrence :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -51,7 +53,7 @@
     out.write_byte(#char "}");
 }
 
-#public ide_write_hover :: (
+ide_write_hover :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -95,7 +97,7 @@
     out.write_byte(#char "}");
 }
 
-#public ide_write_references :: (
+ide_write_references :: (
     out: *String_Builder,
     workspace: *Workspace,
     id: Symbol_Id,
@@ -131,7 +133,7 @@
 
 // Whether `token` follows `.`. Member accesses and `.name` labels resolve in
 // a type, not in the lexical scopes a rename can change.
-#public ide_member_token :: (workspace: *Workspace, file: ssize, token: ssize) -> bool {
+ide_member_token :: (workspace: *Workspace, file: ssize, token: ssize) -> bool {
     language := &workspace.files[file].syntax.language;
     previous := token - 1;
     while previous >= 0 && language.tokens[previous].kind == 4 previous -= 1;
@@ -142,7 +144,7 @@
 
 // A token that rename rewrites: bound to `id` and spelled as its name. Uses
 // of an alias stay bound to the alias, but never rewrite another spelling.
-#public ide_renamed_token :: (
+ide_renamed_token :: (
     workspace: *Workspace,
     file: ssize,
     token: ssize,
@@ -157,7 +159,7 @@
 // Rename does not edit the standard library: the standard modules that use a
 // declaration are not analysed. Only a workspace opened on the standard library
 // itself edits it; a root such as $HOME that contains the installation does not.
-#public ide_read_only_file :: (workspace: *Workspace, file: ssize) -> bool {
+ide_read_only_file :: (workspace: *Workspace, file: ssize) -> bool {
     path := workspace.files[file].path;
     if workspace.std_path.count == 0 || path.count == 0 ||
         !path_lexically_contains(workspace.std_path, path) return false;
@@ -170,7 +172,7 @@
 
 // Why `id` cannot be renamed, or "" when it can. Generated files are cache
 // artifacts: their text comes from an `#insert` that rename does not change.
-#public ide_rename_rejection :: (workspace: *Workspace, id: Symbol_Id) -> str {
+ide_rename_rejection :: (workspace: *Workspace, id: Symbol_Id) -> str {
     if !ide_valid_symbol(workspace, id) return "A valid declared name is required.";
     if workspace.files[id.file].generated
         return "Generated declarations must be renamed in their #insert source.";
@@ -190,7 +192,7 @@
 }
 
 // Whether `inner` is nested strictly inside `outer`.
-#public ide_scope_inside :: (syntax: *const Parsed_File, inner: ssize, outer: ssize) -> bool {
+ide_scope_inside :: (syntax: *const Parsed_File, inner: ssize, outer: ssize) -> bool {
     if inner < 0 || inner >= syntax.scopes.count return false;
     current := syntax.scopes[inner].parent;
     while current >= 0 && current < syntax.scopes.count {
@@ -202,7 +204,7 @@
 
 // Whether a bare `name` at `offset` already resolves: lexically, or to a
 // field opened by `using`.
-#public ide_name_visible :: (workspace: *Workspace, file: ssize, offset: ssize, name: str) -> bool {
+ide_name_visible :: (workspace: *Workspace, file: ssize, offset: ssize, name: str) -> bool {
     syntax := &workspace.files[file].syntax;
     scope := analysis_scope_at(syntax, offset);
     if analysis_valid(workspace, analysis_lookup(workspace, file, scope, name, offset)) return true;
@@ -216,7 +218,7 @@
 
 // Whether `id` would be visible by its new name at `offset`, ignoring
 // declarations that share its current name. `uses` marks files referring to it.
-#public ide_rename_reaches :: (
+ide_rename_reaches :: (
     workspace: *Workspace,
     file: ssize,
     scope: ssize,
@@ -259,7 +261,7 @@
 
 // Whether renaming `id` would make the bare use `token`, now bound to
 // `bound`, resolve to `id` instead.
-#public ide_rename_captures :: (
+ide_rename_captures :: (
     workspace: *Workspace,
     file: ssize,
     token: ssize,
@@ -296,7 +298,7 @@
 // Rename must keep every use resolving as before. Existing references must
 // not meet another `name`, and the renamed declaration must not capture an
 // existing use of `name`.
-#public ide_rename_conflicts :: (workspace: *Workspace, id: Symbol_Id, name: str) -> bool {
+ide_rename_conflicts :: (workspace: *Workspace, id: Symbol_Id, name: str) -> bool {
     if !ide_valid_symbol(workspace, id) return true;
     original := workspace.files[id.file].syntax.symbols[id.symbol];
     if name == original.name return false;
@@ -331,7 +333,7 @@
     return false;
 }
 
-#public ide_write_rename :: (
+ide_write_rename :: (
     out: *String_Builder,
     workspace: *Workspace,
     id: Symbol_Id,
@@ -367,7 +369,7 @@
 // The declaration a symbol nests under in an outline: its nearest owner
 // whose range contains it, or -1 at the top level. Owners precede the
 // symbols they own, so the chain ends.
-#public ide_outline_parent :: (syntax: *const Parsed_File, symbol: ssize) -> ssize {
+ide_outline_parent :: (syntax: *const Parsed_File, symbol: ssize) -> ssize {
     declaration := syntax.symbols[symbol];
     parent := declaration.parent_symbol;
     while parent >= 0 && parent < symbol {
@@ -378,6 +380,8 @@
     }
     return -1;
 }
+
+#disable(public);
 
 ide_write_outline_symbol :: (
     out: *String_Builder,
@@ -412,9 +416,11 @@ ide_write_outline_symbol :: (
     out.write_byte(#char "}");
 }
 
+#enable(public);
+
 // Hierarchical document symbols: parameters, locals and nested declarations
 // are children of the declaration around them.
-#public ide_write_outline :: (
+ide_write_outline :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -449,7 +455,7 @@ ide_write_outline_symbol :: (
     }
 }
 
-#public ide_write_symbols :: (
+ide_write_symbols :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -492,7 +498,7 @@ ide_write_outline_symbol :: (
     }
 }
 
-#public ide_completion_kind :: (kind: s32) -> ssize {
+ide_completion_kind :: (kind: s32) -> ssize {
     if kind == {
     case 2;
         return 9;
@@ -513,7 +519,7 @@ ide_write_outline_symbol :: (
     }
 }
 
-#public ide_completion_item :: (
+ide_completion_item :: (
     out: *String_Builder,
     source: str,
     start: ssize,
@@ -540,7 +546,7 @@ ide_write_outline_symbol :: (
     out.write_string("}}");
 }
 
-#public ide_write_import_completion :: (
+ide_write_import_completion :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -634,14 +640,14 @@ ide_write_outline_symbol :: (
 
 // Whether `source[at]` is a member-access dot rather than part of `..`,
 // `..=` or `...`.
-#public ide_member_dot :: (source: str, at: ssize) -> bool {
+ide_member_dot :: (source: str, at: ssize) -> bool {
     if at < 0 || at >= source.count || source[at] != #char "." return false;
     return at == 0 || source[at - 1] != #char ".";
 }
 
 // After `#callconv(.` or `Va_List(.`, the dot names a calling convention (the
 // compiler's syntax.rs CALLING_CONVENTIONS), not a member.
-#public ide_write_calling_conventions :: (
+ide_write_calling_conventions :: (
     out: *String_Builder,
     syntax: *const Parsed_File,
     source: str,
@@ -669,7 +675,7 @@ ide_write_outline_symbol :: (
     return true;
 }
 
-#public ide_write_completion :: (
+ide_write_completion :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -810,8 +816,6 @@ ide_write_outline_symbol :: (
             "#import",
             "#module_params",
             "#export",
-            "#public",
-            "#private",
             "#comptime",
             "#if",
             "#assert",
@@ -847,7 +851,7 @@ ide_write_outline_symbol :: (
     out.write_string("]}");
 }
 
-#public ide_write_inlay_hints :: (
+ide_write_inlay_hints :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -879,7 +883,7 @@ ide_write_outline_symbol :: (
     out.write_byte(#char "]");
 }
 
-#public ide_write_links :: (out: *String_Builder, workspace: *Workspace, file: ssize) {
+ide_write_links :: (out: *String_Builder, workspace: *Workspace, file: ssize) {
     out.write_byte(#char "[");
     count: ssize = 0;
     for edge: workspace.files[file].imports.view() {
@@ -896,7 +900,7 @@ ide_write_outline_symbol :: (
     out.write_byte(#char "]");
 }
 
-#public ide_write_selection :: (
+ide_write_selection :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -949,7 +953,7 @@ ide_write_outline_symbol :: (
 }
 
 // The `(` that opens a call's arguments, or -1.
-#public ide_call_open :: (syntax: *const Parsed_File, call: ssize) -> ssize {
+ide_call_open :: (syntax: *const Parsed_File, call: ssize) -> ssize {
     callee := syntax.nodes[call].left;
     if callee < 0 return -1;
     end := syntax.nodes[callee].end;
@@ -967,7 +971,7 @@ ide_write_outline_symbol :: (
 
 // Whether `offset` is between a call's parentheses. An unclosed call extends
 // over the whitespace after it, such as at the end of the file while typing.
-#public ide_inside_arguments :: (
+ide_inside_arguments :: (
     syntax: *const Parsed_File,
     source: str,
     call: ssize,
@@ -986,7 +990,7 @@ ide_write_outline_symbol :: (
     return offset <= end;
 }
 
-#public ide_write_signature_help :: (
+ide_write_signature_help :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,
@@ -1062,7 +1066,7 @@ ide_write_outline_symbol :: (
     out.write_string("]}]}");
 }
 
-#public ide_spelling_distance :: (left: str, right: str) -> ssize {
+ide_spelling_distance :: (left: str, right: str) -> ssize {
     if left.count - right.count > 2 || right.count - left.count > 2 return 3;
     previous: [..]ssize;
     defer previous.free();
@@ -1089,13 +1093,13 @@ ide_write_outline_symbol :: (
 
 // Whether a document lives only in the editor. An `untitled:` buffer has an
 // overlay path in the temporary directory, which no import may name.
-#public ide_path_less :: (workspace: *Workspace, file: ssize) -> bool {
+ide_path_less :: (workspace: *Workspace, file: ssize) -> bool {
     return !workspace.files[file].uri.starts_with("file:");
 }
 
 // How `file` imports `target`: by module name for the standard library and
 // module paths, otherwise by a path relative to `file`. The name is temporary.
-#public ide_import_name :: (workspace: *Workspace, file: ssize, target: ssize) -> ?str {
+ide_import_name :: (workspace: *Workspace, file: ssize, target: ssize) -> ?str {
     if ide_path_less(workspace, target) return null;
     path := workspace.files[target].path;
     for i: 0..workspace_named_root_count(workspace) {
@@ -1126,7 +1130,7 @@ ide_write_outline_symbol :: (
     }
 }
 
-#public ide_write_code_actions :: (
+ide_write_code_actions :: (
     out: *String_Builder,
     workspace: *Workspace,
     file: ssize,

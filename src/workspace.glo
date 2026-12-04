@@ -22,7 +22,7 @@
 #import "Format";
 #import "glosso.glo";
 
-#public {
+#enable(public);
 
 Workspace_Import :: struct {
     declaration: ssize;
@@ -132,14 +132,12 @@ Workspace :: struct {
     truncated: bool;
 }
 
-}
-
-#public workspace_byte :: (text: str, at: ssize) -> u8 {
+workspace_byte :: (text: str, at: ssize) -> u8 {
     if at < 0 || at >= text.count return 0;
     return text.bytes()[at];
 }
 
-#public workspace_hex :: (byte: u8) -> s32 {
+workspace_hex :: (byte: u8) -> s32 {
     if byte == {
     case #char "0"..=#char "9";
         return cast(s32)(byte - #char "0");
@@ -152,17 +150,17 @@ Workspace :: struct {
     }
 }
 
-#public workspace_prefix :: (text: str, prefix: str) -> bool {
+workspace_prefix :: (text: str, prefix: str) -> bool {
     if text.count < prefix.count return false;
     return text.substring_view(0, prefix.count) == prefix;
 }
 
-#public workspace_suffix :: (text: str, suffix: str) -> bool {
+workspace_suffix :: (text: str, suffix: str) -> bool {
     if text.count < suffix.count return false;
     return text.substring_view(text.count - suffix.count, text.count) == suffix;
 }
 
-#public workspace_drive_path :: (path: str) -> bool {
+workspace_drive_path :: (path: str) -> bool {
     first := workspace_byte(path, 0);
     return (
         (first >= #char "A" && first <= #char "Z") || (first >= #char "a" && first <= #char "z")
@@ -176,11 +174,11 @@ Workspace :: struct {
 // heap copies.
 
 /// `path_join` into temporary storage.
-#public workspace_join :: (parts: ...str) -> str {
+workspace_join :: (parts: ...str) -> str {
     return path_join(parts..., .allocator = context.temp_allocator);
 }
 
-#public workspace_windows_path :: (path: str) -> str {
+workspace_windows_path :: (path: str) -> str {
     #push_allocator(context.temp_allocator);
     out: String_Builder;
     for byte: path_clean(path, .Windows).bytes() {
@@ -195,7 +193,7 @@ Workspace :: struct {
 }
 
 /// Produces a stable absolute path; existing files also resolve symbolic links.
-#public workspace_normalize_path :: (path: str) -> str {
+workspace_normalize_path :: (path: str) -> str {
     // Each canonical() call uses tens of kilobytes of temporary storage, and
     // resolving imports calls this thousands of times per editor event. Stage
     // the result on the heap while that scratch space is released.
@@ -205,6 +203,8 @@ Workspace :: struct {
     defer staged.free(heap_allocator());
     return staged.clone(context.temp_allocator);
 }
+
+#disable(public);
 
 workspace_resolve_path :: (path: str) -> str {
     #push_allocator(context.temp_allocator);
@@ -244,9 +244,11 @@ workspace_resolve_path :: (path: str) -> str {
     return path_join(workspace_resolve_path(parent), path_basename(lexical));
 }
 
+#enable(public);
+
 /// Decodes UTF-8 file URIs, including the authority-less `file:/path` form.
 /// Invalid escapes and embedded NULs are rejected.
-#public workspace_uri_to_path :: (uri: str) -> str {
+workspace_uri_to_path :: (uri: str) -> str {
     decoded, remote := workspace_uri_decode(uri);
     if decoded.count == 0 || remote return decoded;
     if decoded.count > 3 && workspace_byte(decoded, 0) == #char "/" &&
@@ -254,6 +256,8 @@ workspace_resolve_path :: (path: str) -> str {
         return workspace_normalize_path(decoded.substring_view(1, decoded.count));
     return workspace_normalize_path(decoded);
 }
+
+#disable(public);
 
 /// The decoded path of a file URI as the editor spelled it, without resolving
 /// links. The flag reports a remote authority (`//host/...`).
@@ -295,10 +299,14 @@ workspace_uri_decode :: (uri: str) -> (str, bool) {
     return decoded, remote;
 }
 
+#enable(public);
+
 /// Percent-encodes bytes, including UTF-8, so editor URIs round-trip exactly.
-#public workspace_path_to_uri :: (path: str) -> str {
+workspace_path_to_uri :: (path: str) -> str {
     return workspace_encode_uri(workspace_normalize_path(path));
 }
+
+#disable(public);
 
 /// Encodes an absolute path as a file URI exactly as spelled.
 workspace_encode_uri :: (normalized: str) -> str {
@@ -322,8 +330,10 @@ workspace_encode_uri :: (normalized: str) -> str {
     return out.into_temporary_string();
 }
 
+#enable(public);
+
 /// The variable's value, or "" when it is unset.
-#public workspace_environment :: (name: str) -> str {
+workspace_environment :: (name: str) -> str {
     if environment_get(name, context.temp_allocator) == {
     case .Ok(value);
         if value == {
@@ -336,13 +346,15 @@ workspace_encode_uri :: (normalized: str) -> str {
     return "";
 }
 
-#public workspace_init :: (workspace: *Workspace) {
+workspace_init :: (workspace: *Workspace) {
     workspace_replace_string(&workspace.std_override, workspace_environment("GLOSSO_STD"));
     standard := config_std_path();
     if standard.count == 0 standard = config_default_std_path();
     workspace_replace_string(&workspace.std_default, standard);
     workspace_select_std_path(workspace);
 }
+
+#disable(public);
 
 workspace_replace_string :: (field: *str, value: str) {
     next := value.clone();
@@ -357,11 +369,15 @@ workspace_select_std_path :: (workspace: *Workspace) {
     workspace_set_std_path(workspace, standard);
 }
 
+#enable(public);
+
 /// Selects the standard library ahead of every glofmt.toml, as `stdPath` does.
-#public workspace_override_std_path :: (workspace: *Workspace, path: str) {
+workspace_override_std_path :: (workspace: *Workspace, path: str) {
     workspace_replace_string(&workspace.std_override, path);
     workspace_select_std_path(workspace);
 }
+
+#disable(public);
 
 // Rereads glofmt.toml at every root and reports whether the module paths
 // changed; the caller then refreshes imports. A std path change applies at once.
@@ -392,8 +408,10 @@ workspace_load_projects :: (workspace: *Workspace) -> bool {
     return true;
 }
 
+#enable(public);
+
 /// Applies an edited glofmt.toml.
-#public workspace_reload_projects :: (workspace: *Workspace) {
+workspace_reload_projects :: (workspace: *Workspace) {
     if !workspace_load_projects(workspace) return;
     workspace.revision += 1;
     workspace.generation = workspace.revision;
@@ -402,11 +420,11 @@ workspace_load_projects :: (workspace: *Workspace) -> bool {
 }
 
 /// Whether `uri` names a project configuration file.
-#public workspace_project_file :: (uri: str) -> bool {
+workspace_project_file :: (uri: str) -> bool {
     return path_basename(workspace_uri_to_path(uri)) == CONFIG_PROJECT_FILE;
 }
 
-#public workspace_set_std_path :: (workspace: *Workspace, path: str) {
+workspace_set_std_path :: (workspace: *Workspace, path: str) {
     next := workspace_normalize_path(path);
     if workspace.std_path == next return;
     workspace.std_path.free();
@@ -424,7 +442,7 @@ workspace_load_projects :: (workspace: *Workspace) -> bool {
     workspace_refresh_imports(workspace);
 }
 
-#public workspace_add_import_path :: (workspace: *Workspace, path: str) {
+workspace_add_import_path :: (workspace: *Workspace, path: str) {
     normalized := workspace_normalize_path(path);
     for existing: workspace.import_paths.view() if existing == normalized return;
     workspace.import_paths.push(normalized.clone());
@@ -434,14 +452,14 @@ workspace_load_projects :: (workspace: *Workspace) -> bool {
     workspace_refresh_imports(workspace);
 }
 
-#public workspace_touch :: (workspace: *Workspace, index: ssize) {
+workspace_touch :: (workspace: *Workspace, index: ssize) {
     workspace.revision += 1;
     workspace.generation = workspace.revision;
     if !workspace.files[index].generated workspace_invalidate_compiler(workspace);
     workspace.files[index].revision = workspace.revision;
 }
 
-#public workspace_find_path :: (workspace: *const Workspace, path: str) -> ssize {
+workspace_find_path :: (workspace: *const Workspace, path: str) -> ssize {
     for i: 0..workspace.files.count {
         existing := workspace.files[i].path;
         if existing == path return i;
@@ -452,7 +470,7 @@ workspace_load_projects :: (workspace: *Workspace) -> bool {
     return -1;
 }
 
-#public workspace_find :: (workspace: *const Workspace, uri: str) -> ssize {
+workspace_find :: (workspace: *const Workspace, uri: str) -> ssize {
     path := workspace_uri_to_path(uri);
     if path.count > 0 return workspace_find_path(workspace, path);
     for i: 0..workspace.files.count {
@@ -464,7 +482,7 @@ workspace_load_projects :: (workspace: *Workspace) -> bool {
 
 /// The URI for a resolved path. Below a root opened through a symbolic link
 /// it keeps the editor's spelling, so navigation reuses the editor's tabs.
-#public workspace_file_uri :: (workspace: *const Workspace, path: str) -> str {
+workspace_file_uri :: (workspace: *const Workspace, path: str) -> str {
     #push_allocator(context.temp_allocator);
     for i: 0..workspace.root_uris.count {
         root := workspace.roots[i];
@@ -482,6 +500,8 @@ workspace_load_projects :: (workspace: *Workspace) -> bool {
     return workspace_path_to_uri(path);
 }
 
+#disable(public);
+
 /// A stable overlay path for an `untitled:` buffer, outside every project, so
 /// the compiler can check it. Relative imports from it do not resolve.
 workspace_untitled_path :: (index: ssize) -> str {
@@ -495,7 +515,9 @@ workspace_untitled_path :: (index: ssize) -> str {
     return workspace_normalize_path(path_join(base, tprint("glolsp-untitled/{}.glo", index)));
 }
 
-#public workspace_clear_compiler_facts :: (file: *Source_File) {
+#enable(public);
+
+workspace_clear_compiler_facts :: (file: *Source_File) {
     for binding: file.compiler_bindings.view() binding.name.free();
     file.compiler_bindings.free();
     for fact: file.compiler_facts.view() fact.type_name.free();
@@ -508,7 +530,7 @@ workspace_untitled_path :: (index: ssize) -> str {
 }
 
 /// Rebuilds the offset index after facts were added.
-#public workspace_index_compiler_facts :: (file: *Source_File) {
+workspace_index_compiler_facts :: (file: *Source_File) {
     file.compiler_fact_order.free();
     file.compiler_fact_span = 0;
     for fact, index: file.compiler_facts.view() {
@@ -519,14 +541,14 @@ workspace_untitled_path :: (index: ssize) -> str {
     _ := file.compiler_fact_order.view().sort(false);
 }
 
-#public workspace_invalidate_compiler :: (workspace: *Workspace) {
+workspace_invalidate_compiler :: (workspace: *Workspace) {
     workspace.compiler_epoch += 1;
     workspace.analyzed_generation = -1;
     for i: 0..workspace.files.count workspace_clear_compiler_facts(&workspace.files[i]);
 }
 
 /// The earliest-reported fact of `kind` (any kind for 0) whose range holds `at`.
-#public workspace_compiler_fact :: (
+workspace_compiler_fact :: (
     workspace: *const Workspace,
     file: ssize,
     at: ssize,
@@ -566,20 +588,20 @@ workspace_untitled_path :: (index: ssize) -> str {
     return facts[best];
 }
 
-#public workspace_clear_semantics :: (file: *Source_File) {
+workspace_clear_semantics :: (file: *Source_File) {
     // Includes the per-scope symbol index built with each analysis.
     file_semantics_free(&file.semantic);
     file.semantic.revision = -1;
 }
 
-#public workspace_clear_syntax :: (file: *Source_File) {
+workspace_clear_syntax :: (file: *Source_File) {
     workspace_clear_semantics(file);
     destroy_parsed_file(&file.syntax);
     file.imports.free();
 }
 
 /// Clearing a file retains its identity; references never change to another file.
-#public workspace_unload :: (workspace: *Workspace, index: ssize) {
+workspace_unload :: (workspace: *Workspace, index: ssize) {
     file := &workspace.files[index];
     workspace_clear_syntax(file);
     file.source.free();
@@ -597,13 +619,17 @@ workspace_untitled_path :: (index: ssize) -> str {
     workspace_touch(workspace, index);
 }
 
+#disable(public);
+
 workspace_clear_aliases :: (file: *Source_File) {
     for alias: file.aliases.view() alias.free();
     file.aliases.free();
     file.open = false;
 }
 
-#public workspace_destroy :: (workspace: *Workspace) {
+#enable(public);
+
+workspace_destroy :: (workspace: *Workspace) {
     for i: 0..workspace.files.count {
         file := &workspace.files[i];
         workspace_clear_syntax(file);
@@ -646,7 +672,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 
 /// `file_limit` bounds discovered files only: an editor buffer, the prelude,
 /// or a generated source is always admitted.
-#public workspace_allocate :: (
+workspace_allocate :: (
     workspace: *Workspace,
     uri: str,
     path: str,
@@ -662,7 +688,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return workspace.files.count - 1;
 }
 
-#public workspace_replace_source :: (workspace: *Workspace, index: ssize, source: str) -> bool {
+workspace_replace_source :: (workspace: *Workspace, index: ssize, source: str) -> bool {
     if source.count > workspace.source_limit || !source.bytes().utf8_is_valid() return false;
     file := &workspace.files[index];
     if file.active && file.source == source return true;
@@ -681,7 +707,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 }
 
 /// Returns the persistent file identity and loads dependencies recursively.
-#public workspace_load :: (workspace: *Workspace, path: str) -> ssize {
+workspace_load :: (workspace: *Workspace, path: str) -> ssize {
     normalized := workspace_normalize_path(path);
     index := workspace_find_path(workspace, normalized);
     if index >= 0 && workspace.files[index].active return index;
@@ -707,7 +733,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     }
 }
 
-#public workspace_open :: (
+workspace_open :: (
     workspace: *Workspace,
     uri: str,
     source: str,
@@ -740,7 +766,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return index;
 }
 
-#public workspace_change :: (
+workspace_change :: (
     workspace: *Workspace,
     index: ssize,
     source: str,
@@ -754,7 +780,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return true;
 }
 
-#public workspace_reload :: (workspace: *Workspace, index: ssize) {
+workspace_reload :: (workspace: *Workspace, index: ssize) {
     if workspace.files[index].open return;
     path := workspace.files[index].path.clone(context.temp_allocator);
     if read_file_up_to(path, workspace.source_limit + 1) == {
@@ -769,7 +795,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 /// Closes one editor URI. The file stays open while another URI for it, such
 /// as a path through a symbolic link, remains open. Without a URI, or with an
 /// unknown one, every URI closes.
-#public workspace_close :: (workspace: *Workspace, index: ssize, uri: str = "") {
+workspace_close :: (workspace: *Workspace, index: ssize, uri: str = "") {
     if index < 0 || index >= workspace.files.count return;
     file := &workspace.files[index];
     if uri.count > 0 && file.aliases.count > 1 {
@@ -791,7 +817,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 
 /// The module name or path an import string literal spells, or "" when an
 /// escape is invalid.
-#public workspace_import_path :: (raw: str) -> str {
+workspace_import_path :: (raw: str) -> str {
     #push_allocator(context.temp_allocator);
     out: String_Builder;
     at: ssize = 0;
@@ -843,7 +869,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return out.into_temporary_string();
 }
 
-#public workspace_valid_module :: (name: str) -> bool {
+workspace_valid_module :: (name: str) -> bool {
     if name.count == 0 return false;
     start: ssize = 0;
     for at: 0..name.count + 1 {
@@ -857,7 +883,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return true;
 }
 
-#public workspace_candidate :: (workspace: *Workspace, path: str) -> ssize {
+workspace_candidate :: (workspace: *Workspace, path: str) -> ssize {
     normalized := workspace_normalize_path(path);
     index := workspace_find_path(workspace, normalized);
     if index >= 0 && workspace.files[index].active   return index;
@@ -865,7 +891,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return workspace_load(workspace, normalized);
 }
 
-#public workspace_candidate_exists :: (workspace: *const Workspace, path: str) -> bool {
+workspace_candidate_exists :: (workspace: *const Workspace, path: str) -> bool {
     normalized := workspace_normalize_path(path);
     index := workspace_find_path(workspace, normalized);
     return (index >= 0 && workspace.files[index].active) || is_regular_file(normalized).unwrap_or(
@@ -874,7 +900,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 }
 
 // Probe without loading source: completion must not grow or reparse the workspace.
-#public workspace_module_path :: (
+workspace_module_path :: (
     workspace: *const Workspace,
     root: str,
     name: str,
@@ -895,7 +921,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 // Use the same root precedence for loading and completion: the standard
 // library, import paths, glofmt.toml module paths, then (when enabled) the
 // workspace roots.
-#public workspace_module_root_count :: (workspace: *const Workspace) -> ssize {
+workspace_module_root_count :: (workspace: *const Workspace) -> ssize {
     count := workspace_named_root_count(workspace);
     if workspace.roots_as_module_paths count += workspace.roots.count;
     return count;
@@ -903,11 +929,11 @@ workspace_clear_aliases :: (file: *Source_File) {
 
 /// The module roots that `glosso compile` also searches: every one but the
 /// workspace roots.
-#public workspace_named_root_count :: (workspace: *const Workspace) -> ssize {
+workspace_named_root_count :: (workspace: *const Workspace) -> ssize {
     return 1 + workspace.import_paths.count + workspace.project_paths.count;
 }
 
-#public workspace_set_roots_as_module_paths :: (workspace: *Workspace, enabled: bool) {
+workspace_set_roots_as_module_paths :: (workspace: *Workspace, enabled: bool) {
     if workspace.roots_as_module_paths == enabled return;
     workspace.roots_as_module_paths = enabled;
     workspace.revision += 1;
@@ -916,7 +942,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     workspace_refresh_imports(workspace);
 }
 
-#public workspace_module_root :: (workspace: *const Workspace, index: ssize) -> str {
+workspace_module_root :: (workspace: *const Workspace, index: ssize) -> str {
     if index == 0 return workspace.std_path;
     next := index - 1;
     if next < workspace.import_paths.count return workspace.import_paths[next];
@@ -925,7 +951,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return workspace.roots[next - workspace.project_paths.count];
 }
 
-#public workspace_find_module :: (workspace: *const Workspace, name: str) -> (str, bool) {
+workspace_find_module :: (workspace: *const Workspace, name: str) -> (str, bool) {
     for i: 0..workspace_module_root_count(workspace) {
         candidate, conflict := workspace_module_path(
             workspace,
@@ -937,12 +963,12 @@ workspace_clear_aliases :: (file: *Source_File) {
     return "", false;
 }
 
-#public workspace_source_import :: (name: str) -> bool {
+workspace_source_import :: (name: str) -> bool {
     return workspace_prefix(name, "./") || workspace_prefix(name, "../") ||
         path_is_absolute(name) || workspace_suffix(name, ".glo");
 }
 
-#public workspace_resolve_import :: (
+workspace_resolve_import :: (
     workspace: *Workspace,
     source_path: str,
     declaration: Syntax_Import,
@@ -972,7 +998,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return -1;
 }
 
-#public workspace_completion_push :: (
+workspace_completion_push :: (
     result: *Workspace_Path_Completions,
     name: str,
     prefix: str,
@@ -986,7 +1012,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     result.paths.push(name.clone(context.temp_allocator));
 }
 
-#public workspace_ignored_directory :: (name: str) -> bool {
+workspace_ignored_directory :: (name: str) -> bool {
     if name == {
     case ".git", ".hg", ".svn", "build", "node_modules", ".cache";
         return true;
@@ -995,7 +1021,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     }
 }
 
-#public workspace_completion_entry :: (
+workspace_completion_entry :: (
     workspace: *const Workspace,
     result: *Workspace_Path_Completions,
     prefix: str,
@@ -1031,7 +1057,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     }
 }
 
-#public workspace_completion_directory :: (
+workspace_completion_directory :: (
     workspace: *const Workspace,
     result: *Workspace_Path_Completions,
     directory_path: str,
@@ -1072,7 +1098,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return .Ok;
 }
 
-#public workspace_completion_root :: (
+workspace_completion_root :: (
     workspace: *const Workspace,
     result: *Workspace_Path_Completions,
     root: str,
@@ -1106,7 +1132,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 
 /// Lists the current path component without parsing candidates or scanning subtrees.
 /// The paths are temporary; the caller frees only the array.
-#public workspace_complete_import :: (
+workspace_complete_import :: (
     workspace: *const Workspace,
     file: ssize,
     raw_prefix: str,
@@ -1149,7 +1175,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return result;
 }
 
-#public workspace_rebuild_imports :: (workspace: *Workspace, index: ssize) {
+workspace_rebuild_imports :: (workspace: *Workspace, index: ssize) {
     previous := workspace.files[index].imports.take();
     defer previous.free();
     source_path := workspace.files[index].path.clone(context.temp_allocator);
@@ -1184,7 +1210,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     if changed workspace_touch(workspace, index);
 }
 
-#public workspace_refresh_imports :: (workspace: *Workspace) {
+workspace_refresh_imports :: (workspace: *Workspace) {
     count := workspace.files.count;
     for i: 0..count {
         if workspace.files[i].active workspace_rebuild_imports(workspace, i);
@@ -1193,7 +1219,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 }
 
 /// Visible project files and their dependencies; cached orphan files retain their IDs.
-#public workspace_refresh_relevance :: (workspace: *Workspace) {
+workspace_refresh_relevance :: (workspace: *Workspace) {
     for i: 0..workspace.files.count {
         file := &workspace.files[i];
         file.relevant = file.active && (file.open || i == workspace.prelude);
@@ -1228,12 +1254,12 @@ workspace_clear_aliases :: (file: *Source_File) {
     }
 }
 
-#public workspace_file_relevant :: (workspace: *const Workspace, index: ssize) -> bool {
+workspace_file_relevant :: (workspace: *const Workspace, index: ssize) -> bool {
     return index >= 0 && index < workspace.files.count && workspace.files[index].relevant;
 }
 
 /// Open buffers take precedence over watched disk changes, including deletions.
-#public workspace_watch :: (workspace: *Workspace, uri: str) {
+workspace_watch :: (workspace: *Workspace, uri: str) {
     // Watch notifications may also name data read by compile-time code.
     workspace_invalidate_compiler(workspace);
     workspace_watch_file(workspace, uri);
@@ -1242,7 +1268,7 @@ workspace_clear_aliases :: (file: *Source_File) {
 
 /// Reloads one watched file. A batch of changes invalidates the compiler
 /// before its first file and refreshes imports once after its last.
-#public workspace_watch_file :: (workspace: *Workspace, uri: str) {
+workspace_watch_file :: (workspace: *Workspace, uri: str) {
     index := workspace_find(workspace, uri);
     if index >= 0 workspace_reload(workspace, index);
     else {
@@ -1251,7 +1277,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     }
 }
 
-#public workspace_walk_visit :: (path: str, entry: Directory_Entry, depth: ssize) -> Walk_Control {
+workspace_walk_visit :: (path: str, entry: Directory_Entry, depth: ssize) -> Walk_Control {
     if #pattern ?pointer = context.user_ptr {
         workspace := cast(*Workspace) pointer;
         if workspace.counted_files >= workspace.file_limit {
@@ -1274,7 +1300,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     return .Continue;
 }
 
-#public workspace_add_root :: (workspace: *Workspace, uri: str) {
+workspace_add_root :: (workspace: *Workspace, uri: str) {
     path := workspace_uri_to_path(uri);
     if path.count == 0 return;
     for root: workspace.roots.view() {
@@ -1289,7 +1315,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     workspace_refresh_imports(workspace);
 }
 
-#public workspace_remove_root :: (workspace: *Workspace, uri: str) {
+workspace_remove_root :: (workspace: *Workspace, uri: str) {
     path := workspace_uri_to_path(uri);
     for i: 0..workspace.roots.count {
         if workspace.roots[i] != path continue;
@@ -1310,7 +1336,7 @@ workspace_clear_aliases :: (file: *Source_File) {
     }
 }
 
-#public workspace_scan_root :: (workspace: *Workspace, uri: str) {
+workspace_scan_root :: (workspace: *Workspace, uri: str) {
     workspace_add_root(workspace, uri);
     path := workspace_uri_to_path(uri);
     if path.count == 0 || !is_directory(path).unwrap_or(false) return;
