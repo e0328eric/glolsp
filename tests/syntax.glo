@@ -101,7 +101,16 @@ check_recovery :: () {
     destroy_parsed_file(&dollar);
 
     // An incomplete `p.`, `.`, call or tuple ends at the body's `}`.
-    for body: .["p.", "x := .", "foo(", "x := (1,", "f(a, g("] {
+    for body: .[
+        "p.",
+        "x := .",
+        "foo(",
+        "x := (1,",
+        "f(a, g(",
+        "x := Pair.[",
+        "x := [2]s32.",
+        "x := [2]s32.[.[1, 2",
+    ] {
         text := tprint("a :: () {{\n    secret := 1;\n    {}\n}}\nb :: () {{ y := 2; }}\n", body);
         incomplete := parse_file(text);
         a := incomplete.symbols[symbol_named(&incomplete, "a")];
@@ -144,6 +153,29 @@ check_recovery :: () {
         #assert string.symbols[symbol_named(&string, "S")].end > find_text(text, "\\\\ tab");
         #assert symbol_named(&string, "escape") == -1 && symbol_named(&string, "after") >= 0;
         destroy_parsed_file(&string);
+    }
+
+    // Unfinished tags, `#align` and `#callconv` keep the declarations after
+    // them, even before the struct's brace is typed.
+    for declaration: .[
+        "Token :: union u8 { Eof :: }",
+        "Token :: union u8 { Ident: str :: ; Plus; }",
+        "A :: struct #align { x: u8; }",
+        "A :: struct #align",
+        "A :: struct",
+        "A :: union u8",
+        "A :: struct #specialize { return B; }",
+        "x: s64 #align",
+        "x: s64 #align = 1;",
+        "f :: () -> s32 #callconv() {}",
+        "f :: () #callconv(.",
+    ] {
+        text := tprint("{}\nafter :: () {{ later := 1; }}\n", declaration);
+        unfinished := parse_file(text);
+        after := symbol_named(&unfinished, "after");
+        #assert after >= 0 && unfinished.symbols[after].parent_symbol < 0;
+        #assert symbol_named(&unfinished, "later") >= 0;
+        destroy_parsed_file(&unfinished);
     }
 
     // `@` and `?` capture chains are walked without recursion, in source order.

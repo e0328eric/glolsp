@@ -116,6 +116,59 @@ class SemanticLspTests(unittest.TestCase):
         })
         self.assertEqual(self.client.diagnostics(uri, 2), [])
 
+    def test_union_tags_alignment_calling_conventions_and_typed_array_literals(self):
+        source = (
+            "Pair :: struct { a: s32; b: s32; }\n"
+            "Token :: union u8 { Eof :: 0; Ident: str :: 7; Number: s64; Plus; }\n"
+            "ALIGNMENT :: 16;\n"
+            "Unary :: #fn_ptr (x: s32) -> s32 #callconv(.C);\n"
+            "twice :: (x: s32) -> s32 #callconv(.C) { return x * 2; }\n"
+            "apply :: (f: Unary, x: s32) -> s32 { return f(x); }\n"
+            "main :: () {\n"
+            "    pairs := Pair.[.{ .a = 1, .b = 2 }];\n"
+            "    rows := [2]s32.[.[1, 2], .[3, 4]];\n"
+            "    counter: s32 #align ALIGNMENT = 1;\n"
+            "    token := Token.Ident(\"x\");\n"
+            "    total := pairs[0].a + rows[1][0] + apply(twice, 2) + counter;\n"
+            "}\n"
+        )
+        uri = self.write("main.glo", source)
+        self.initialize()
+        self.open(uri)
+        self.assertEqual(self.client.request("textDocument/diagnostic", {
+            "textDocument": {"uri": uri},
+        })["items"], [])
+        # A variant's hover shows its payload and tag; the outline lists only variants.
+        hover = self.at("textDocument/hover", uri, "Ident:")
+        self.assertIn("Ident: str :: 7;", str(hover["contents"]))
+        symbols = self.client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
+        token = next(symbol for symbol in symbols if symbol["name"] == "Token")
+        self.assertEqual([child["name"] for child in token["children"]],
+                         ["Eof", "Ident", "Number", "Plus"])
+        # Names in a variable's `#align` resolve.
+        self.assertEqual(self.at("textDocument/definition", uri, "ALIGNMENT = 1"), [{
+            "uri": uri, "range": source_range(source, "ALIGNMENT"),
+        }])
+        self.assertIn("s32", str(self.at("textDocument/hover", uri, "counter;")["contents"]))
+        # The elements of `Pair.[...]` are Pairs, so their labels are Pair's fields.
+        field = {"start": position(source, "a: s32"), "end": position(source, "a: s32", offset=1)}
+        self.assertEqual(self.at("textDocument/definition", uri, "a = 1"),
+                         [{"uri": uri, "range": field}])
+        self.assertIn("#callconv", self.completion_names(uri, "#callconv(.C);", offset=2))
+
+        incomplete = (self.root / "incomplete.glo").as_uri()
+        cases = [
+            ("f :: () -> s32 #callconv(.", {"Glosso", "C", "Naked", "SysV", "Win64"}),
+            ("f :: () -> s32 #callconv(.S", {"SysV"}),
+            ("Win :: Va_List(.", {"C", "SysV", "Win64"}),
+        ]
+        for version, (text, expected) in enumerate(cases, 1):
+            with self.subTest(text=text):
+                self.documents[incomplete] = text
+                self.client.open(incomplete, text, version)
+                self.client.diagnostics(incomplete, version)
+                self.assertEqual(self.completion_names(incomplete, text), expected)
+
     def test_matrix_diagnostics_and_trusted_blocks_keep_name_checks(self):
         self.initialize()
         uri = (self.root / "matrix.glo").as_uri()
@@ -994,11 +1047,11 @@ class SemanticLspTests(unittest.TestCase):
     def test_compiler_target_constants_do_not_report_unresolved_names(self):
         source = (
             "main :: () {\n"
-            "    host := HOST; output := OUT;\n"
-            "    same_os := OUT.os == HOST.os;\n"
-            "    same_cpu := OUT.cpu == HOST.cpu;\n"
-            "    #if HOST.os == .Windows { current := HOST.cpu; }\n"
-            "    misspelled_host := HOSST; misspelled_output := OUTT;\n"
+            "    exec := EXEC; output := OUT;\n"
+            "    same_os := OUT.os == EXEC.os;\n"
+            "    same_cpu := OUT.cpu == EXEC.cpu;\n"
+            "    #if EXEC.os == .Windows { current := EXEC.cpu; }\n"
+            "    misspelled_exec := EXECC; misspelled_output := OUTT;\n"
             "}\n"
         )
         uri = self.write("main.glo", source)
@@ -1006,7 +1059,7 @@ class SemanticLspTests(unittest.TestCase):
         self.client.open(uri, source)
         diagnostics = self.client.diagnostics(uri)
         self.assertEqual([(item["range"], item["message"]) for item in diagnostics], [
-            (source_range(source, "HOSST"), "unbound 'HOSST'")
+            (source_range(source, "EXECC"), "unbound 'EXECC'")
         ])
         self.assertEqual(self.client.request("textDocument/diagnostic", {
             "textDocument": {"uri": uri},
@@ -1014,7 +1067,7 @@ class SemanticLspTests(unittest.TestCase):
 
         # The compiler stops at the first error in a function. Verify the
         # second misspelling after repairing the first, then check both builtins.
-        source = source.replace("HOSST", "HOST")
+        source = source.replace("EXECC", "EXEC")
         self.client.change(uri, [{"text": source}], version=2)
         diagnostics = self.client.diagnostics(uri, 2)
         self.assertEqual([(item["range"], item["message"]) for item in diagnostics], [

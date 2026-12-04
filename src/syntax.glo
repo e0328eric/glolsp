@@ -11,6 +11,9 @@
     is_public: bool;
     is_unit: bool;
     stop_pipe: bool;
+    // Set while parsing an array type's element: in `[2]s32.[...]` the typed
+    // literal applies to the whole `[2]s32`, not to `s32`.
+    stop_aggregate: bool;
     match_subject: ssize = -1;
     type_context: bool;
 }
@@ -227,6 +230,9 @@
     after := syntax_next(parser, close);
     text := syntax_text(parser, after);
     if text == "->" return true;
+    // These follow only a signature, so `#fn_ptr () #callconv(.C)` is a
+    // procedure type even where a tuple type could stand.
+    if text == "#c_call" || text == "#callconv" || text == "#no_context" return true;
     if parser.type_context return false;
     if text == "{" || text == "where" return true;
     if after < parser.file.language.tokens.count &&
@@ -249,6 +255,16 @@
         return false;
     text := syntax_text(parser);
     return text != ")" && text != "]" && text != "}" && text != ";" && text != ",";
+}
+
+/// Whether `node` is an array literal, `.[...]` or a typed `T.[...]`, rather
+/// than a struct literal. Its token is the dot, which the `[` directly follows.
+#public syntax_array_literal :: (file: *const Parsed_File, node: ssize) -> bool {
+    if node < 0 || node >= file.nodes.count || file.nodes[node].kind != .Aggregate return false;
+    open := file.nodes[node].token + 1;
+    if open <= 0 || open >= file.language.tokens.count return false;
+    token := file.language.tokens[open];
+    return file.source.substring(token.start, token.end) == "[";
 }
 
 #public syntax_type_expression :: (parser: *Syntax_Parser, minimum: ssize) -> ssize {
@@ -525,7 +541,10 @@
         syntax_expect(parser, "]", "Expected ']' in array type.");
         _ := syntax_take(parser, "const");
         _ := syntax_take(parser, "volatile");
+        previous_stop := parser.stop_aggregate;
+        parser.stop_aggregate = true;
         syntax_store(parser, node, .Left, syntax_expression(parser, 10));
+        parser.stop_aggregate = previous_stop;
         syntax_finish(parser, node);
         return node;
     case "*", "**", "&", "!", "!!", "-", "+", "~", "?", "$", "..", "..=", "...",
@@ -652,11 +671,21 @@
     }
     parser.depth += 1;
     defer parser.depth -= 1;
+    // Only this level stops before a typed literal; nested operands do not.
+    stop_aggregate := parser.stop_aggregate;
+    parser.stop_aggregate = false;
     left := syntax_primary(parser);
     if left < 0 return left;
     while true {
         text := syntax_text(parser);
         if parser.stop_pipe && (text == "|" || text == "|->") break;
+        if stop_aggregate && text == "." {
+            following := syntax_next(parser, parser.at);
+            opener := syntax_text(parser, following);
+            tokens := parser.file.language.tokens.view();
+            if (opener == "[" || opener == "{") && tokens[following].start == tokens[parser.at].end
+                break;
+        }
         if text == "#memory" {
             syntax_advance(parser);
             if syntax_text(parser) == "{" {
@@ -860,6 +889,40 @@
     return node;
 }
 
+// Whether a declaration starts at `at`, such as the line after an unfinished
+// `A :: struct #align`. No operand or type starts with `name ::`.
+#public syntax_declaration_ahead :: (parser: *const Syntax_Parser, at: ssize) -> bool {
+    if at >= parser.file.language.tokens.count || parser.file.language.tokens[at].kind != 1
+        return false;
+    separator := syntax_text(parser, syntax_next(parser, at));
+    return separator == ":" || separator == "::" || separator == ":=" || separator == "::=" ||
+        separator == ":::";
+}
+
+// One directive before an aggregate's body. `#align` takes an expression
+// (`#align 16`, `#align size_of(T)`) and `#specialize` an expression or a
+// block; both stay in the tree so that their names resolve.
+#public syntax_aggregate_directive :: (parser: *Syntax_Parser, aggregate: ssize) {
+    directive := syntax_text(parser);
+    if directive != "#align" && directive != "#specialize" {
+        syntax_annotation(parser);
+        return;
+    }
+    statement := syntax_node(parser, .Statement);
+    syntax_advance(parser);
+    next := syntax_text(parser);
+    if next == "{" {
+        // An `#align` without its operand leaves the body's brace alone.
+        if directive == "#specialize" syntax_child(parser, statement, syntax_block(parser));
+    } else if next != "" && !next.starts_with("#") && !syntax_declaration_ahead(parser, parser.at) {
+        // As a type, `(32) {` is not a procedure literal: the older
+        // `#align(32)` must not take the body.
+        syntax_child(parser, statement, syntax_type_expression(parser, 0));
+    }
+    syntax_finish(parser, statement);
+    syntax_child(parser, aggregate, statement);
+}
+
 #public syntax_aggregate :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
     token := parser.at;
     text := syntax_text(parser);
@@ -892,19 +955,20 @@
         }
         syntax_expect(parser, ")", "Expected ')' after aggregate parameters.");
     }
-    while syntax_text(parser).starts_with("#") {
-        syntax_annotation(parser);
-    }
+    while syntax_text(parser).starts_with("#") syntax_aggregate_directive(parser, node);
     if syntax_take(parser, "where") {
         syntax_child(parser, node, syntax_expression(parser, 0));
-    } else if syntax_text(parser) != "{" && syntax_text(parser) != "" {
+    } else if syntax_text(parser) != "{" && syntax_text(parser) != "" &&
+        !syntax_declaration_ahead(parser, parser.at) {
+        // An enum's backing type or a union's tag type: `enum u16`, `union u8`.
         syntax_store(parser, node, .Annotation, syntax_expression(parser, 0));
     }
-    while syntax_text(parser).starts_with("#") {
-        syntax_annotation(parser);
-    }
-    syntax_expect(parser, "{", "Expected '{' before type members.");
-    while syntax_text(parser) != "" && syntax_text(parser) != "}" {
+    while syntax_text(parser).starts_with("#") syntax_aggregate_directive(parser, node);
+    // An unfinished header has no members: reading them would take the
+    // declarations that follow it.
+    opened := syntax_take(parser, "{");
+    if !opened syntax_error(parser, "Expected '{' before type members.");
+    while opened && syntax_text(parser) != "" && syntax_text(parser) != "}" {
         before := parser.at;
         if kind == .Enum || kind == .Union_Type {
             if parser.file.language.tokens[parser.at].kind == 1 {
@@ -919,23 +983,28 @@
                     }
                     syntax_expect(parser, ")", "Expected ')' after variant payload.");
                 }
-                if syntax_take(parser, "::") || syntax_take(parser, "=") {
+                // A variant's payload type, then an enum member's value or a
+                // union variant's tag: `Eof :: 0;`, `Ident: str :: 7;`.
+                if syntax_take(parser, ":")
+                    syntax_store(parser, member, .Annotation, syntax_type_expression(parser, 2));
+                if syntax_take(parser, "::") || syntax_take(parser, "=")
                     syntax_store(parser, member, .Value, syntax_expression(parser, 0));
-                } else if syntax_take(parser, ":") {
-                    syntax_store(parser, member, .Annotation, syntax_expression(parser, 0));
-                }
                 _ := syntax_take(parser, ";");
                 syntax_finish(parser, member);
-                parser.file.symbols[member_symbol].end =
-                    parser.file.nodes[member].end;
-                parser.file.symbols[member_symbol].type_node =
-                    parser.file.nodes[member].type_node;
+                span := parser.file.nodes[member];
+                parser.file.symbols[member_symbol].end = span.end;
+                parser.file.symbols[member_symbol].type_node = span.type_node;
+                start := parser.file.symbols[member_symbol].start;
+                parser.file.symbols[member_symbol].detail =
+                    parser.file.source.substring(start, span.end).trim();
+                parser.file.symbols[member_symbol].documentation =
+                    syntax_documentation(parser.file.source, start);
                 syntax_child(parser, node, member);
             } else syntax_child(parser, node, syntax_statement(parser));
         } else syntax_child(parser, node, syntax_statement(parser));
         if parser.at == before syntax_advance(parser);
     }
-    syntax_expect(parser, "}", "Expected '}' after type members.");
+    if opened syntax_expect(parser, "}", "Expected '}' after type members.");
     syntax_finish(parser, node);
     parser.file.nodes[node].token = token;
     parser.file.scopes[parser.scope].end = parser.file.nodes[node].end;
@@ -943,6 +1012,21 @@
     parser.owner = outer_owner;
     parser.is_public = visibility;
     return node;
+}
+
+// A variable's `#align N` and `#link_section name`, after its type or its
+// initializer: `x: s64 #align 64 = 1;`, `buffer := make() #align 64;`.
+#public syntax_variable_attributes :: (parser: *Syntax_Parser, declaration: ssize) {
+    while syntax_text(parser) == "#align" || syntax_text(parser) == "#link_section" {
+        attribute := syntax_node(parser, .Statement);
+        syntax_advance(parser);
+        // Stop before `=`: the initializer may follow the attribute. As a
+        // type, `(64) #link_section` is not a procedure literal.
+        if !syntax_declaration_ahead(parser, parser.at)
+            syntax_child(parser, attribute, syntax_type_expression(parser, 2));
+        syntax_finish(parser, attribute);
+        syntax_child(parser, declaration, attribute);
+    }
 }
 
 #public syntax_declaration :: (parser: *Syntax_Parser) -> ssize {
@@ -961,6 +1045,7 @@
     if separator == ":" {
         type_node := syntax_type_expression(parser, 2);
         parser.file.nodes[node].type_node = type_node;
+        syntax_variable_attributes(parser, node);
         if syntax_text(parser) == ":" || syntax_text(parser) == "::" ||
             syntax_text(parser) == "=" || syntax_text(parser) == ":=" {
             separator = syntax_text(parser);
@@ -980,6 +1065,7 @@
     } else if separator != "" && text != ";" && text != "}" && text != "," && text != ")" {
         value = syntax_expression(parser, 0);
         if value < 0 syntax_error(parser, "Expected an initializer after the declaration.");
+        else syntax_variable_attributes(parser, node);
     }
     parser.file.nodes[node].value_node = value;
     if value >= 0 parser.file.nodes[value].parent = node;

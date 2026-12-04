@@ -8,16 +8,23 @@ related source information. No compiler subprocess is needed at runtime.
 
 ## Build and run
 
-Install Glosso with `./build.exe install` from the compiler repository, then
-build from this directory using the installed compiler:
+Build with a Glosso compiler whose SDK includes the static `libglosso.a`:
 
 ```sh
 ~/.local/glosso/bin/glosso compile first.glo --cache-dir=build/cache
 build/glolsp --stdio
 ```
 
-The compiler, standard library, and `libglosso` must come from the same build.
-No adjacent Glosso checkout is needed. For a custom installation prefix, use
+`src/glosso.glo` imports `#export "Glosso"(IS_STATIC = true);`, so libglosso
+is linked into the executable from the compiling compiler's SDK
+(`<sdk>/libglosso.a`, `<sdk>/lib/libglosso.a`, or a checkout's
+`build/libglosso/libglosso.a`). Build the archive with `./build.exe libglosso`
+in a Glosso checkout; `./build.exe install` installs only the shared library,
+so copy `build/libglosso/libglosso.a` into an installation's prefix after each
+install. The compiler, standard library, and `libglosso.a` must come from the
+same build: the archive is the frontend the server checks with, and an older
+one rejects newer syntax. The build warns when the archive is older than the
+compiler running it. For a custom installation prefix, use
 `<prefix>/bin/glosso`. For development with adjacent source checkouts:
 
 ```sh
@@ -29,17 +36,15 @@ GLOSSO_STD="$PWD/../glosso/std" build/glolsp --stdio
 `first.glo` supports `build` (default), `install`, `run`, `test`, and `help`, following
 `--`. Build artifacts and caches live under `build/`. Tests need Python 3,
 without third-party packages. The compiler's bounds and overflow guards remain
-enabled. The build copies matching runtime files into `share/`: `libglosso.so`
-and `lib/clang/` resource headers. Standard modules are read from the Glosso
-installation, defaulting to `$HOME/.local/glosso/std`; they are not copied into
-`share/`. Builds and reinstalls remove the obsolete `share/std` copy.
-`src/glosso.glo` reexports
-`#export "Glosso"(DYLIB_PREFIX = "$ORIGIN/../share");` using module parameters on Linux;
-macOS uses `@executable_path/../share`. Windows places the DLL beside the executable.
-Distribute `build/glolsp` together with `share/`, preserving that layout. The Linux
-bundle can be moved and launched from any working directory. It requires the
-installed Glosso standard library, but does not launch the compiler executable.
-Rebuild to update the bundled frontend and headers.
+enabled. Standard modules are read from the Glosso installation, defaulting to
+`$HOME/.local/glosso/std`. No Clang resource headers are bundled: Bindgen uses
+the C compiler built into libglosso, which carries its own `stddef.h` and other
+builtin headers. The executable is the whole runtime. It can be moved, copied,
+and launched from any working directory, and needs the installed Glosso
+standard library but neither a shared libglosso nor the compiler executable.
+Like other Glosso programs it uses the system C library; where the host has no
+standard glibc loader, such as NixOS, Glosso links it against the SDK's.
+Rebuild to update the linked frontend.
 
 To build and install into `$HOME/.local/glolsp`:
 
@@ -49,27 +54,24 @@ glosso compile first.glo -- install
 ```
 
 Use `glosso compile first.glo -- install --prefix /path/to/glolsp` for another destination.
-Installation copies the executable into `bin/` and the bundled runtime into
-`share/`, preserving executable permissions. Windows also installs the DLL and
-Clang headers beside the executable under `bin/`, and uses `%USERPROFILE%` for
-the default home directory. The existing executable-relative `DYLIB_PREFIX`
-works for this layout without changes to `src/glosso.glo`. Run `install` again
-to update the installed bundle. A default user install also creates
+Installation copies the executable into `bin/`, preserving its permissions, and
+replaces an existing one only once the copy is complete. Windows uses
+`%USERPROFILE%` for the default home directory. Run `install` again to update.
+A default user install also creates
 `get_config_dir()/glolsp/config.toml` from `config.example.toml` if it is missing,
 preserving any existing configuration. An explicit `--prefix` install leaves
-user configuration alone.
+user configuration alone. Earlier versions installed `share/` (a shared
+libglosso and Clang headers) beside `bin/`; it is no longer used and can be
+deleted.
 
 Configure your editor with the absolute executable path, the `glosso` language
 identifier, and `*.glo` files. Launch the executable directly: the build script
 prints build progress, whereas the server reserves stdout for LSP frames.
 The executable accepts `--stdio`, `--version`, and `--help`. Other `--` flags,
 such as `--clientProcessId=N`, are ignored with a warning on stderr.
-Keep `bin/glolsp` beside `share/`: the library is found relative to the real
-executable, so put a symbolic link (not a copy) on `PATH`, for example
-`ln -s ~/.local/glolsp/bin/glolsp ~/.local/bin/glolsp`. A copy fails with
-`could not load dynamic library '$ORIGIN/../share/libglosso.so'`.
-Restart the editor's LSP client after installing an update, especially if an
-earlier process exited with a dynamic-library loading error.
+To put it on `PATH`, copy it or link it, for example
+`ln -s ~/.local/glolsp/bin/glolsp ~/.local/bin/glolsp`.
+Restart the editor's LSP client after installing an update.
 
 ## Editor features
 
@@ -90,6 +92,13 @@ earlier process exited with a dynamic-library loading error.
 - Import quick fixes name standard-library and import-path modules by module
   name, suggest the file whose `#insert` generates a declaration, and offer only
   module-name imports in untitled buffers.
+- Current declaration syntax: union tag types and variant tags
+  (`union u8 { Eof :: 0; Ident: str :: 7; Plus; }`), whose hover and outline
+  show each variant's payload and tag; `#align N` and `#align size_of(T)` on
+  structs and variables, including `x: s64 #align 64 = 1`; `#callconv(.Name)`
+  on procedures and procedure types, with the calling conventions completed
+  after `#callconv(.` and `Va_List(.`; and typed array literals such as
+  `Pair.[...]` and `[2]s32.[...]`, whose elements take the element type.
 - Compiler-token-preserving document formatting that keeps the file's line
   endings and byte order mark, single blank lines, trailing comments, constructs
   written on one line, and the spacing that `?` and user-defined operators
@@ -162,7 +171,7 @@ The path names the Glosso executable. Its installation supplies `../std` relativ
 to `bin/`; development executables at `<checkout>/build/bin/glosso` use
 `<checkout>/std`. Symlinks are resolved, `~/` expands to the home directory, and
 relative paths are based on the configuration file's directory. Restart the LSP
-client after changing the file. Analysis continues to use the bundled
+client after changing the file. Analysis continues to use the linked-in
 `libglosso`; the configured compiler executable is not launched. Keep the
 frontend and selected standard library from matching Glosso builds.
 Malformed configuration is reported on stderr and falls back to the default.
@@ -217,12 +226,17 @@ or ones with a non-UTF-8 `charset`, are skipped with a note on stderr and a
 `null`-id error, and a malformed header stops the server with the reason on
 stderr. Failed analysis includes
 captured stdout and stderr in its first diagnostic, limited to 16 KiB per stream.
-Native C builds and Bindgen use the SDK beside the selected standard library.
+Bindgen and library lookup use the SDK beside the selected standard library.
 Compilation has the same host I/O/FFI semantics as the compiler; it is not a
 sandbox, and native calls are not interrupted by the instruction budget.
 Nested builds, such as `compile_file` in a build script's `#comptime`, need the
 code-generation driver and are not run: compile-time evaluation stops at the
-call, and libglosso's refusal is not reported as a diagnostic.
+call, and libglosso's refusal is not reported as a diagnostic. libglosso's C
+compiler has no code generator either, so compile-time native C builds
+(`compile_c_archive`, which std `Gui` and `Lua` run when imported) fail in the
+editor although `glosso compile` runs them. That failure is reported as
+information that says so, not as an error, and diagnostics after it may be
+missing.
 
 Analysis uses the compiler's program roots: project functions are checked even
 when unused, and imported standard-library bodies are checked on demand.
@@ -249,6 +263,16 @@ python3 tests/compiler_lsp.py --server build/glolsp
 python3 tests/regress_server.py --server build/glolsp
 ```
 
+The suites check with the default std, `$HOME/.local/glosso/std`, which must
+match the linked `libglosso.a`. With a Glosso checkout's compiler, point
+`GLOSSO_STD` at that checkout's `std`; `config_lsp.py` also copies it into its
+fixture installations:
+
+```sh
+GLOSSO_STD="$PWD/../glosso/std" ../glosso/build/bin/glosso compile first.glo \
+    --cache-dir=build/cache -- test
+```
+
 Measure open, edit, and completion latency against a real project with:
 
 ```sh
@@ -264,15 +288,16 @@ Seven native Glosso suites cover syntax, tokens, layout, protocol, workspace
 ownership, and navigation analysis. The stdio suites exercise editing, rename,
 imports, completion, formatting, and lifecycle behavior. `compiler_lsp.py`
 checks compile-time failure/insertion, captured failure output and locations,
-step limits, UTF-16
+native C builds reported as information, step limits, UTF-16
 incremental edits, unsaved dependency changes, and restoring disk on close. It
 also checks generated APIs, import visibility, snapshot invalidation, compiler
 inference, generated-rename rejection, incomplete-directive recovery, and avoiding
 repeated compile-time I/O. The integration suite checks diagnostics and standard
 module completion with default editor initialization in the actual checkout.
 `config_lsp.py` checks TOML configuration, XDG paths, compiler symlinks, relative
-paths, installation layouts, native SDK lookup, override precedence, and invalid
-configuration. The `regress_*.py` suites (server, workspace, analysis, syntax)
+paths, installation layouts, Bindgen headers and libraries from the selected SDK,
+override precedence, and invalid configuration. The `regress_*.py` suites
+(server, workspace, analysis, syntax)
 pin fixed bugs: framing and position edge cases, file identity and limits,
 rename and scoping rules, and lexer/parser recovery and formatting.
 
@@ -282,10 +307,10 @@ generated namespaces and checked facts. `language.glo` consumes compiler tokens;
 `syntax.glo`, `model.glo`, `workspace.glo`, `analysis.glo`, and
 `ide.glo` maintain the editor index. `server.glo` and `protocol.glo` handle LSP.
 
-On Linux, `python3 tests/standalone.py` copies the executable and `share/` into
-a temporary directory, starts it from an unrelated working directory with
-`GLOSSO_STD` unset, checks the loaded library path and absence of `share/std`, and
-runs the compiler/LSP suite using the default installed std, including Bindgen
-against the copied headers.
-Pass `--compiler /path/to/glosso` to test installation and reinstallation into a
-temporary prefix with spaces, then run the same checks after moving that bundle.
+On Linux, `python3 tests/standalone.py` copies the executable alone into a
+temporary directory, starts it from an unrelated working directory with
+`GLOSSO_STD` unset, checks that no shared libglosso is loaded, and runs the
+compiler/LSP suite, Bindgen included, using the default installed std.
+Pass `--compiler /path/to/glosso` to test installation and reinstallation over a
+read-only executable into a temporary prefix with spaces, that the prefix holds
+only `bin/glolsp`, and then the same checks after moving the prefix.

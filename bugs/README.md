@@ -19,7 +19,8 @@ message of 64 MiB + 1 bytes, an ignored `--clientProcessId` flag, and
 A marker written to standard output by msvcrt `_write(1)` appears on stderr,
 and `_read(0)` returns 0, as intended.
 
-Not tested: there is no Windows `glosso.dll`, so nothing that calls libglosso
+Not tested: there is no Windows libglosso archive (`glosso.lib` or `libglosso.a`)
+to link, so nothing that calls libglosso
 (lexing, parsing, compiler diagnostics, the compiler worker) has run on Windows.
 Also untested: real Windows as opposed to wine, and compile-time code that
 starts subprocesses.

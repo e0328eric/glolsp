@@ -383,6 +383,9 @@ class WorkspaceRegressions(unittest.TestCase):
     # F13
     def test_unused_generated_files_leave_workspace_symbols(self):
         environment = dict(os.environ, XDG_CACHE_HOME=str(self.root / "cache"))
+        # `glosso compile --cache-dir` exports GLOSSO_CACHE_DIR, which `first.glo -- test`
+        # passes on; it would place generated files outside this user cache.
+        environment.pop("GLOSSO_CACHE_DIR", None)
         client = self.start(environment=environment)
         uri = (self.root / "main.glo").as_uri()
         generated = "#public old_generated::()->s32{return 42;}"

@@ -45,7 +45,8 @@ Compiler_Worker :: struct {
 
 #if OUT.os == .Windows {
     worker_kernel32 :: #library,system "kernel32";
-    // The executable's C runtime. glosso.dll may write through its descriptors.
+    // The executable's C runtime. libglosso and compile-time native code may
+    // write through its descriptors.
     worker_msvcrt :: #library,system "msvcrt";
     // Handles are pointer-sized; u64 keeps them comparable with File.handle.
     worker_GetStdHandle :: (which: u32) -> u64 #foreign worker_kernel32 "GetStdHandle";
@@ -113,7 +114,7 @@ Compiler_Worker :: struct {
     #foreign worker_pthread "pthread_create";
     worker_pthread_detach :: (thread: *void) -> s32 #foreign worker_pthread "pthread_detach";
 
-    // F_DUPFD, F_SETFD and FD_CLOEXEC share these values on Linux, macOS and BSD.
+    // F_DUPFD, F_SETFD and FD_CLOEXEC share these values on Linux and FreeBSD.
     worker_private_descriptor :: (fd: s32) -> s32 {
         copy := worker_fcntl(fd, 0, cast(s32) 3);
         if copy >= 0 _ = worker_fcntl(copy, 2, cast(s32) 1);

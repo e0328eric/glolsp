@@ -2,6 +2,7 @@
 """Real stdio requests exercising libglosso, including compile-time evaluation."""
 import argparse
 import json
+import os
 import sys
 import time
 from urllib.parse import unquote, urlparse
@@ -20,8 +21,8 @@ class CompilerLsp(unittest.TestCase):
         self.root = Path(temporary.name)
         self.start_client()
 
-    def start_client(self, step_limit=20000, capabilities=None):
-        self.client = LspClient()
+    def start_client(self, step_limit=20000, capabilities=None, environment=None):
+        self.client = LspClient(environment=environment)
         self.addCleanup(self.client.stop)
         self.client.request("initialize", {
             "processId": None, "rootUri": self.root.as_uri(),
@@ -113,6 +114,7 @@ class CompilerLsp(unittest.TestCase):
         error = errors[0]
         self.assertEqual(error["range"]["start"], position(source, "#comptime", 1))
         self.assertIn("exited with status 7", error["message"])
+        self.assertEqual(error["severity"], 1)
         self.assertIn("Compile-time stdout:\nearlier block\nnative build failed: missing SDK 😀\n", error["message"])
         self.assertIn("Compile-time stderr:\ncompiler details\n", error["message"])
         self.assertEqual(self.pull(uri), errors)
@@ -123,6 +125,37 @@ class CompilerLsp(unittest.TestCase):
         self.assertTrue(errors)
         self.assertNotIn("missing SDK", str(errors))
         self.assertEqual(self.client.errors, [])
+
+    def test_native_c_build_refusal_is_information(self):
+        # libglosso's C compiler has no code generator, so a compile-time
+        # native build, as std Gui runs one, fails only in the editor.
+        self.client.stop()
+        cache = self.root / "native cache"
+        self.start_client(environment=dict(os.environ, GLOSSO_NATIVE_CACHE_DIR=str(cache)))
+        native = self.root / "native.c"
+        native.write_text("int native(void) { return 42; }\n")
+        build = ('#import "Compiler"; #import "Io";\n'
+                 '#comptime {\n'
+                 '    result := Native_Compile_Output.compile_c_archive('
+                 f'"glolsp-native", .[{json.dumps(str(native))}]);\n'
+                 '    if result == { case .Ok; case .Err(failure); print("{}", failure.message); '
+                 'exit(1); }\n'
+                 '}\n')
+        uri, errors = self.open("native.glo", build)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertEqual(errors[0]["severity"], 3)
+        self.assertEqual(errors[0]["range"]["start"], position(build, "#comptime"))
+        self.assertTrue(errors[0]["message"].startswith("libglosso cannot compile native C code"))
+        self.assertIn("exited with status 1", errors[0]["message"])
+        self.assertIn("no code generator back end", errors[0]["message"])
+        self.assertEqual(self.pull(uri), errors)
+        # Imported, as `#import "Gui"` runs its build, it is information too.
+        module = self.root / "native_module.glo"
+        module.write_text(build)
+        uri, errors = self.open("importer.glo", '#import "./native_module.glo";\n')
+        self.assertEqual([error["severity"] for error in errors], [3], errors)
+        related = errors[0]["relatedInformation"][0]["location"]
+        self.assertEqual(related["uri"], module.as_uri())
 
     def test_imported_comptime_exit_retains_related_location(self):
         module = '// dependency\n#import "Io";\n#comptime { print("dependency failed\\n"); exit(3); }'

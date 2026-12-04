@@ -2,6 +2,7 @@
 #export "workspace.glo";
 #import "workspace.glo";
 #import "model.glo";
+#import "syntax.glo";
 #import "language.glo";
 #import "String_Builder";
 #import "File_System/Path";
@@ -1168,9 +1169,20 @@
     expression := workspace.files[file].syntax.nodes[node];
     if expression.kind != .Aggregate return;
     workspace.files[file].semantic.node_types[node] = type_id;
+    // The elements of `.[...]` take the array's element type, as the elements
+    // of `Pair.[.{ 1, 2 }]` take `Pair`.
+    element: Type_Id = 0;
+    if type_id < workspace.types.count && workspace.types[type_id].kind == .Array_Type &&
+        syntax_array_literal(&workspace.files[file].syntax, node)
+        element = workspace.types[type_id].element;
     child := expression.first_child;
     while child >= 0 {
         field := workspace.files[file].syntax.nodes[child];
+        if element > 0 && field.kind == .Aggregate && field.left < 0 {
+            analysis_contextual_aggregate(workspace, file, child, element);
+            child = field.next_sibling;
+            continue;
+        }
         symbol := analysis_member(workspace, type_id, analysis_text(workspace, file, child), file);
         if analysis_valid(workspace, symbol) {
             analysis_bind(workspace, file, child, symbol);
@@ -1498,6 +1510,9 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
         _ := analysis_expression_type(workspace, file, expression.right);
     case .Aggregate;
         result = analysis_expression_type(workspace, file, expression.left);
+        // `Pair.[a, b]` and `u8.[1, 2]` write the element type of an array.
+        if result > 0 && syntax_array_literal(&workspace.files[file].syntax, node)
+            result = analysis_new_type(workspace, .Array_Type, "", .{}, result);
         analysis_contextual_aggregate(workspace, file, node, result);
     case .Field;
         result = analysis_expression_type(workspace, file, expression.value_node);
@@ -1905,8 +1920,9 @@ analysis_type_spine :: (workspace: *Workspace, file: ssize, node: ssize) {
                 }
             }
         }
+        // A union variant's `:: tag` is not an initializer of its payload type.
         if node.kind == .Declaration && node.symbol >= 0 && node.type_node >= 0 &&
-            node.value_node >= 0 {
+            node.value_node >= 0 && syntax.symbols[node.symbol].kind != 22 {
             expected := workspace.files[file].semantic.node_types[node.type_node];
             actual := workspace.files[file].semantic.node_types[node.value_node];
             if !analysis_compatible(workspace, expected, actual) {

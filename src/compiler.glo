@@ -475,6 +475,17 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
 #public compiler_driver_only :: (message: str) -> bool {
     return message.contains("requires a Glosso code-generation driver");
 }
+// libglosso's C compiler has no code generator either, so a compile-time
+// native C build (`compile_c_archive`, as std Gui and Lua run) fails in the
+// editor although `glosso compile` runs it. Only its captured output says so.
+#public compiler_native_build_refused :: (output: str) -> bool {
+    return output.contains("has no code generator back end");
+}
+COMPILER_NATIVE_BUILD_NOTE :: #string,oneline
+    \\libglosso cannot compile native C code, so this compile-time build step does
+    \\not run in the editor; `glosso compile` runs it. Diagnostics after it may be
+    \\missing.
+;
 
 #public compiler_write_diagnostics :: (out: *String_Builder, workspace: *Workspace, index: ssize) {
     file := &workspace.files[index];
@@ -511,10 +522,18 @@ compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream:
             case "warning";
                 severity = 2;
             }
+            // The captured output goes with the first diagnostic. When it is the
+            // native build's refusal and that diagnostic is the compile-time
+            // exit or comes from an import, it is information, not an error.
+            native_build := written == 0 &&
+                compiler_native_build_refused(file.compiler_output) &&
+                (json_is_integer(json_field(item, "exit_status")) || foreign_file);
+            if native_build severity = 3;
             write_json_integer(out, severity);
             out.write_string(",\"message\":");
             if written == 0 && file.compiler_output.count > 0
                 message = tprint("{}{}", message, file.compiler_output);
+            if native_build message = tprint("{}\n\n{}", COMPILER_NATIVE_BUILD_NOTE, message);
             write_json_string(out, message);
             out.write_string(",\"relatedInformation\":[");
             related: ssize = 0;

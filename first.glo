@@ -2,9 +2,9 @@
 //
 // Run from the repository root. Nested builds use the compiler that is
 // executing this file, so no additional compiler or package manager is needed.
+// libglosso is linked statically from that compiler's SDK (src/glosso.glo).
 
 #import "Compiler";
-#import "File_System/File";
 #import "File_System/Directory";
 #import "File_System/Path";
 #import "Glosso/Paths";
@@ -19,106 +19,79 @@
 #import "Process/Environment";
 #import "Typeclass/Error";
 
-// Use the compile-time filesystem primitives; ordinary File copy operations
-// require native file handles unavailable in the build VM.
-glolsp_copy_tree :: (source: str, destination: str) -> bool {
-    if !is_directory(source).unwrap_or(false) {
-        // Clang headers retain read-only installation permissions. Replace
-        // their directory entries so a second build can update them too.
-        if exists(destination).unwrap_or(false) || is_symlink(destination).unwrap_or(false) {
-            if remove(destination).is_err() {
-                print("could not replace {}\n", destination);
-                return false;
-            }
-        }
-        if copy_file(source, destination, Copy_Policy.Fail_If_Exists).is_ok() return true;
+glolsp_directory :: (path: str) -> bool {
+    if is_directory(path).unwrap_or(false) return true;
+    if create_directory(path, .make_parent = true).is_ok() return true;
+    print("could not create {}\n", path);
+    return false;
+}
+
+// Stage beside the destination, then rename over it: a failed copy keeps the
+// previous file, and replacing the directory entry also updates a running
+// executable. Uses the compile-time filesystem primitives; ordinary File
+// operations require native file handles unavailable in the build VM.
+glolsp_copy_file :: (source: str, destination: str) -> bool {
+    staged := tprint("{}.glolsp-tmp", destination);
+    // `exists` does not follow a final symlink, so a dangling link counts.
+    if exists(staged).unwrap_or(true) && remove(staged).is_err() {
+        print("could not replace {}\n", staged);
+        return false;
+    }
+    if copy_file(source, staged).is_err() {
+        _ = remove(staged);
         print("could not copy {} to {}\n", source, destination);
         return false;
     }
-    if !is_directory(destination).unwrap_or(false) && create_directory(
-        destination,
-        File_Permissions.Default_Directory,
-        true
-    ).is_err() {
-        print("could not create {}\n", destination);
+    if rename(staged, destination).is_err() {
+        _ = remove(staged);
+        print("could not replace {}\n", destination);
         return false;
-    }
-    listed := read_directory(source);
-    if listed == {
-    case .Err(failure);
-        report_error(failure);
-        return false;
-    case .Ok(entries);
-        defer entries.free();
-        for entry: entries.entries.view() {
-            from := path_join(source, entry.name);
-            defer from.free();
-            to := path_join(destination, entry.name);
-            defer to.free();
-            if !glolsp_copy_tree(from, to) return false;
-        }
     }
     return true;
 }
 
-// Older builds bundled std. Use the Glosso installation's modules instead.
-glolsp_remove_bundled_std :: (resources: str) -> bool {
-    standard := path_join(resources, "std");
-    defer standard.free();
-    if exists(standard).unwrap_or(false) || is_symlink(standard).unwrap_or(false) {
-        if remove_all(standard).is_err() {
-            print("could not remove obsolete bundled std: {}\n", standard);
-            return false;
-        }
-    }
-    return true;
+// `./build.exe install` does not copy libglosso.a, so an installation's archive
+// is a manual copy that can predate the compiler and std installed after it.
+// The server then reports newer std syntax as errors on imports. Modification
+// times only suggest this (a copy made before reinstalling the same build looks
+// older too), so this warns rather than failing the build.
+glolsp_warn_stale_static_library :: (library: str) {
+    compiler := compiler_path();
+    defer compiler.free();
+    archive := metadata(library, .follow_symlink = true).unwrap_or(.{}).modified;
+    built := metadata(compiler, .follow_symlink = true).unwrap_or(.{}).modified;
+    if !archive.valid || !built.valid return;
+    older := archive.seconds < built.seconds ||
+        (archive.seconds == built.seconds && archive.nanoseconds < built.nanoseconds);
+    if !older return;
+    print(
+        #string
+            \\warning: the libglosso static archive is older than the compiler running this build.
+            \\  archive:  {}
+            \\  compiler: {}
+            \\glolsp links that frontend, so it may report newer std syntax as errors.
+            \\Rebuild it with ./build.exe libglosso in a Glosso checkout; for an installation,
+            \\copy the new build/libglosso/libglosso.a over the archive above.
+            \\
+        ,
+        library,
+        compiler
+    );
 }
 
-// Bundle the matching frontend and Bindgen headers. Standard modules are
-// resolved at runtime from GLOSSO_STD or the user's Glosso installation.
-glolsp_bundle :: () -> bool {
-    if (
-        !is_directory("share").unwrap_or(false) && create_directory(
-            "share",
-            File_Permissions.Default_Directory,
-            true
-        ).is_err()
-    ) ||
-        (
-            !is_directory("build").unwrap_or(false) && create_directory(
-                "build",
-                File_Permissions.Default_Directory,
-                true
-            ).is_err()
-        ) {
-        print("could not create bundle directories\n");
-        return false;
+// Fail once here rather than with one error per libglosso declaration.
+glolsp_check_static_library :: () -> bool {
+    library := glosso_static_library_path(path_dirname(GLOSSO_STANDARD_DIRECTORY));
+    defer library.free();
+    if is_regular_file(library).unwrap_or(false) {
+        glolsp_warn_stale_static_library(library);
+        return true;
     }
-    prefix := path_dirname(GLOSSO_STANDARD_DIRECTORY);
-    library := glosso_library_path(prefix);
-    if !is_regular_file(library).unwrap_or(false) {
-        print("libglosso is missing: {}. Build the SDK with build.exe libglosso first.\n", library);
-        return false;
-    }
-    destination := path_join("share", glosso_library_filename());
-    #if OUT.os == .Windows destination = path_join("build", glosso_library_filename());
-    if !glolsp_copy_tree(library, destination) return false;
-    if !glolsp_remove_bundled_std("share") return false;
-    resources := path_join(path_dirname(library), "lib/clang");
-    if !is_directory(resources).unwrap_or(false) resources = path_join(prefix, "lib/clang");
-    if !is_directory(resources).unwrap_or(false) {
-        print("Clang resource headers are missing: {}\n", resources);
-        return false;
-    }
-    if !is_directory("share/lib").unwrap_or(false) && create_directory(
-        "share/lib",
-        File_Permissions.Default_Directory,
-        true
-    ).is_err() return false;
-    resource_destination := "share/lib/clang";
-    #if OUT.os == .Windows resource_destination = "build/lib/clang";
-    if !glolsp_copy_tree(resources, resource_destination) return false;
-    return true;
+    print(
+        "libglosso static archive is missing: {}. Build it with ./build.exe libglosso in a Glosso checkout.\n",
+        library
+    );
+    return false;
 }
 
 glolsp_executable :: (name: str = "glolsp") -> str {
@@ -153,13 +126,7 @@ glolsp_install_config :: () -> bool {
         file := path_join(folder, "config.toml");
         defer file.free();
         if exists(file).unwrap_or(false) || is_symlink(file).unwrap_or(false) return true;
-        if (
-            !is_directory(folder).unwrap_or(false) && create_directory(
-                folder,
-                File_Permissions.Default_Directory,
-                true
-            ).is_err()
-        ) ||
+        if !glolsp_directory(folder) ||
             copy_file("config.example.toml", file, Copy_Policy.Fail_If_Exists).is_err() {
             print("could not create {}\n", file);
             return false;
@@ -169,48 +136,15 @@ glolsp_install_config :: () -> bool {
     return true;
 }
 
-// Keep bin/ beside share/ so the same module parameters work after installation.
+// libglosso is linked into the executable, so it is the whole installation.
 glolsp_install :: (prefix: str) -> bool {
     binaries := path_join(prefix, "bin");
     defer binaries.free();
-    resources := path_join(prefix, "share");
-    defer resources.free();
-    // Reject copying the bundle into itself, including through symlinks.
-    if relative(resources, "share") == {
-    case .Err(failure);
-        report_error(failure);
-        return false;
-    case .Ok(path);
-        defer path.free();
-        if path_lexically_contains(".", path) {
-            print("installation share directory must be outside the build's share directory\n");
-            return false;
-        }
-    }
-    if !is_directory(binaries).unwrap_or(false) && create_directory(
-        binaries,
-        File_Permissions.Default_Directory,
-        true
-    ).is_err() {
-        print("could not create {}\n", binaries);
-        return false;
-    }
-    if !glolsp_remove_bundled_std(resources) return false;
-    if !glolsp_copy_tree("share", resources) return false;
-    #if OUT.os == .Windows {
-        library := path_join("build", glosso_library_filename());
-        defer library.free();
-        installed_library := path_join(binaries, glosso_library_filename());
-        defer installed_library.free();
-        if !glolsp_copy_tree(library, installed_library) return false;
-        headers := path_join(binaries, "lib/clang");
-        defer headers.free();
-        if !glolsp_copy_tree("build/lib/clang", headers) return false;
-    }
+    if !glolsp_directory(binaries) return false;
     source := glolsp_executable();
     executable := path_join(binaries, path_basename(source));
     defer executable.free();
-    if !glolsp_copy_tree(source, executable) return false;
+    if !glolsp_copy_file(source, executable) return false;
     print("installed {}\n", executable);
     return true;
 }
@@ -219,14 +153,7 @@ glolsp_build :: (
     source: str = "main.glo",
     name: str = "glolsp",
 ) -> bool {
-    if !is_directory("build").unwrap_or(false) && create_directory(
-        "build",
-        File_Permissions.Default_Directory,
-        true
-    ).is_err() {
-        print("could not create build/\n");
-        return false;
-    }
+    if !glolsp_directory("build") return false;
     profile := Build_Profile.create(name);
     cache_result := absolute("build/cache");
     cache_path: str;
@@ -317,7 +244,7 @@ glolsp_task :: () {
         print("the {} task does not accept arguments\n", task);
         exit(1);
     }
-    if !glolsp_bundle() exit(1);
+    if !glolsp_check_static_library() exit(1);
     if !glolsp_build() exit(1);
     if task == {
     case "build";

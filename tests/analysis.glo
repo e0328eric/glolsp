@@ -263,6 +263,93 @@ check_scoping :: () {
     }
 }
 
+// Union tag types and tags, `#align N` on structs and variables, `#callconv`
+// and typed array literals (`Pair.[...]`), as the compiler reads them.
+check_current_declarations :: () {
+    source := #string
+        \\Pair :: struct { a: s32; b: s32; }
+        \\Token :: union u8 #derive(Clone) { Eof :: 0; Ident: str :: 7; Number: s64; Plus; }
+        \\ALIGNMENT :: 16;
+        \\Aligned :: struct #align ALIGNMENT { x: u8; }
+        \\Older :: struct #c_call #align(32) { y: u8; }
+        \\Unary :: #fn_ptr (x: s32) -> s32 #callconv(.C);
+        \\Holder :: struct { callback: #fn_ptr () #callconv(.C); after: s32; }
+        \\twice :: (x: s32) -> s32 #callconv(.C) { return x * 2; }
+        \\main :: () {
+        \\    pairs := Pair.[.{ .a = 1 }, .{ .b = 2 }];
+        \\    bytes := u8.[1, 2];
+        \\    rows := [2]s32.[.[1, 2], .[3, 4]];
+        \\    first := pairs[0];
+        \\    counter: s64 #align ALIGNMENT = 1;
+        \\    later := counter;
+        \\    token := Token.Ident("x");
+        \\}
+    ;
+    workspace: Workspace;
+    defer workspace_destroy(&workspace);
+    file := workspace_open(&workspace, "file:///tmp/glolsp-analysis/current.glo", source, 1);
+    analyze_workspace(&workspace);
+    syntax := &workspace.files[file].syntax;
+    #assert syntax.language.diagnostics.count == 0;
+    at :: (workspace: *Workspace, file: ssize, source: str, needle: str, delta: ssize = 0) -> Symbol_Id {
+        return analysis_symbol_at(workspace, file, find_text(source, needle) + delta);
+    }
+    // The variants are the union's only members, tags and payloads included.
+    token := symbol_named(&workspace, file, "Token");
+    variants: ssize = 0;
+    for symbol: syntax.symbols.view() {
+        if symbol.parent_symbol != token.symbol continue;
+        #assert symbol.kind == 22;
+        variants += 1;
+    }
+    #assert variants == 4;
+    ident := syntax.symbols[symbol_named(&workspace, file, "Ident").symbol];
+    #assert ident.detail == "Ident: str :: 7;";
+    #assert syntax.source.substring(
+        syntax.nodes[ident.type_node].start,
+        syntax.nodes[ident.type_node].end
+    ) == "str";
+    // `#align` and `#callconv` are not the struct's or procedure's other parts.
+    for name: .["Aligned", "Older"] {
+        declaration := syntax.symbols[symbol_named(&workspace, file, name).symbol];
+        #assert syntax.nodes[declaration.value_node].type_node < 0;
+    }
+    #assert symbol_named(&workspace, file, "y").symbol >= 0;
+    // In a field's type, `()` before `#callconv` is a signature, not a tuple.
+    callback := syntax.symbols[symbol_named(&workspace, file, "callback").symbol];
+    #assert syntax.nodes[syntax.nodes[callback.type_node].left].kind == .Procedure;
+    after := syntax.symbols[symbol_named(&workspace, file, "after").symbol];
+    #assert after.parent_symbol == symbol_named(&workspace, file, "Holder").symbol;
+    alignment := symbol_named(&workspace, file, "ALIGNMENT");
+    #assert analysis_same_symbol(at(&workspace, file, source, "ALIGNMENT {"), alignment);
+    #assert analysis_same_symbol(at(&workspace, file, source, "ALIGNMENT = 1"), alignment);
+    // The initializer after a variable's `#align` stays its value.
+    counter := symbol_named(&workspace, file, "counter");
+    #assert syntax.symbols[counter.symbol].value_node >= 0;
+    #assert analysis_same_symbol(at(&workspace, file, source, "counter;"), counter);
+    for check: .[
+        .["pairs", "[]Pair"],
+        .["bytes", "[]u8"],
+        .["rows", "[][]s32"],
+        .["first", "Pair"],
+        .["counter", "s64"],
+    ] {
+        inferred := type_text(&workspace, symbol_named(&workspace, file, check[0]));
+        defer inferred.free();
+        if inferred != check[1] print("{}: expected {}, got {}\n", check[0], check[1], inferred);
+        #assert inferred == check[1];
+    }
+    // Each element of `Pair.[...]` is a Pair, so its labels name Pair's fields.
+    #assert analysis_same_symbol(
+        at(&workspace, file, source, "a = 1", 0),
+        symbol_named(&workspace, file, "a")
+    );
+    #assert analysis_same_symbol(
+        at(&workspace, file, source, "b = 2", 0),
+        symbol_named(&workspace, file, "b")
+    );
+}
+
 // The symbol index must list exactly what a scan of every symbol finds, and a
 // stale index must fall back to that scan.
 check_symbol_index :: () {
@@ -344,6 +431,7 @@ check_symbol_index :: () {
 }
 
 main :: () {
+    check_current_declarations();
     check_symbol_index();
     check_deep_chains();
     check_scoping();

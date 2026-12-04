@@ -2,5 +2,5 @@
 __pycache__/
 *.pyc
 
-# Generated relocatable runtime resources.
+# Runtime resources that builds before static linking generated.
 /share/

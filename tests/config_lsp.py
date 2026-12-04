@@ -24,13 +24,16 @@ class ConfigurationLsp(unittest.TestCase):
         self.environment = dict(os.environ, XDG_CONFIG_HOME=str(self.config.parent.parent))
         self.environment.pop("GLOSSO_STD", None)
         self.default_std = Path.home() / ".local/glosso/std"
+        # Fixture installations copy the std that matches the server's linked
+        # libglosso: GLOSSO_STD in a development setup, else the installed one.
+        self.fixture_std = Path(os.environ.get("GLOSSO_STD") or self.default_std)
         self.project = self.root / "project"
         self.project.mkdir()
 
     def make_installation(self, name="Glosso SDK", development=False):
         prefix = self.root / name
         standard = prefix / "std"
-        shutil.copytree(self.default_std, standard)
+        shutil.copytree(self.fixture_std, standard)
         (standard / "Configured.glo").write_text("#public Marker::struct{}\n")
         compiler = prefix / ("build/bin/glosso" if development else "bin/glosso")
         compiler.parent.mkdir(parents=True)
@@ -70,7 +73,7 @@ class ConfigurationLsp(unittest.TestCase):
         self.assertEqual(client.errors, [])
 
     @unittest.skipUnless(sys.platform == "linux", "Linux SDK fixture")
-    def test_selected_compiler_sdk_supplies_native_headers_and_libraries(self):
+    def test_selected_compiler_sdk_supplies_bindgen_headers_and_libraries(self):
         compiler, standard = self.make_installation()
         self.config.write_text(f"compiler_path = {json.dumps(str(compiler))}\n")
         cpu = {"x86_64": "x86_64", "aarch64": "aarch64"}.get(os.uname().machine)
@@ -79,36 +82,44 @@ class ConfigurationLsp(unittest.TestCase):
         target = standard.parent / f"lib/{cpu}-linux-gnu"
         include = target / "include"
         include.mkdir(parents=True)
-        header = include / "glolsp_sdk_fixture.h"
-        header.write_text("#define SDK_VALUE 42\n")
+        sdk_header = include / "glolsp_sdk_fixture.h"
+        sdk_header.write_text("#define SDK_VALUE 42\n")
         marker = target / "lib/libglolsp_sdk_fixture.a"
         marker.parent.mkdir()
         marker.write_bytes(b"!<arch>\n")
-        native = self.project / "fixture.c"
-        native.write_text('#include <glolsp_sdk_fixture.h>\nint fixture(void) { return SDK_VALUE; }\n')
-        self.environment["GLOSSO_NATIVE_CACHE_DIR"] = str(self.root / "native cache")
+        header = self.project / "fixture.h"
+        header.write_text("#include <glolsp_sdk_fixture.h>\n"
+                          "typedef struct { int values[SDK_VALUE]; } Native_Record;\n")
         client = self.start()
         uri = (self.project / "main.glo").as_uri()
-        source = f'''#import "Compiler"; #import "Io";
-#comptime {{
-    #assert find_library("libglolsp_sdk_fixture.a") == {json.dumps(str(marker))};
-    result := Native_Compile_Output.compile_c_archive("glolsp-sdk-fixture", .[{json.dumps(str(native))}],
-        .compiler_args = .["-nostdinc"]);
-    if result == {{ case .Ok(archive); case .Err(failure); print("{{}}", failure.message); exit(1); }}
+        # Bindgen gives each array element its own field, so `values_41` exists
+        # only when the SDK's header defined SDK_VALUE.
+        source = f'''#import "Bindgen"; #import "Compiler"; #import "Io";
+#comptime {{ #assert find_library("libglolsp_sdk_fixture.a") == {json.dumps(str(marker))}; }}
+bindings :: #comptime -> str {{
+    if generate_source({json.dumps(str(header))}, "c") == {{
+    case .Ok(text); return text;
+    case .Err(failure); print("{{}}", failure.message);
+    }}
+    exit(1);
+    return "";
 }}
+#insert bindings;
+answer :: () -> s32 {{ record: Native_Record; return record.values_41; }}
 '''
         client.open(uri, source)
         self.assertEqual(client.diagnostics(uri, 1), [])
-        header.unlink()
+        sdk_header.unlink()
         client.change(uri, [{"text": source + "\n"}])
         errors = client.diagnostics(uri, 2)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("glolsp_sdk_fixture.h", errors[0]["message"])
         self.assertIn("Compile-time stdout:", errors[0]["message"])
-        self.assertEqual(errors[0]["range"]["start"]["line"], 1)
-        # An unsaved edit must still report real errors after the native build.
-        header.write_text("#define SDK_VALUE 42\n")
-        client.change(uri, [{"text": source + '\nanswer::()->s32{return absent;}'}], 3)
+        # Within `bindings` or its `#insert`, not at the imports or the assertion.
+        self.assertIn(errors[0]["range"]["start"]["line"], range(2, 11))
+        # An unsaved edit must still report real errors after Bindgen.
+        sdk_header.write_text("#define SDK_VALUE 42\n")
+        client.change(uri, [{"text": source + '\nmissing::()->s32{return absent;}'}], 3)
         errors = client.diagnostics(uri, 3)
         self.assertTrue(any("absent" in error["message"] for error in errors), errors)
         self.assertEqual(client.errors, [])
