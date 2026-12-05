@@ -164,7 +164,8 @@ check_recovery :: () {
         "A :: struct #align",
         "A :: struct",
         "A :: union u8",
-        "A :: struct #specialize { return B; }",
+        "A :: struct where { return B; }",
+        "f :: (a: [$M]$T) -> [$N]T where N :: M - 1 { return a; }",
         "x: s64 #align",
         "x: s64 #align = 1;",
         "f :: () -> s32 #callconv() {}",
@@ -177,6 +178,29 @@ check_recovery :: () {
         #assert symbol_named(&unfinished, "later") >= 0;
         destroy_parsed_file(&unfinished);
     }
+
+    // `where N :: e` declares N in the header's scope, like `where { N :: e; }`;
+    // struct and union headers take `#comptime` parameters with defaults, and
+    // type arguments and instance heads may be number literals.
+    headers := parse_file(#string
+        \\f :: (a: [$M]$T) -> [$N]T where N :: M - 1 where M > 0 { return a; }
+        \\Box :: struct(T: type, #comptime N: comptime_int = 4) where S :: size_of(T) { items: [N]T; }
+        \\Tag :: union(T: type) { None; Some(value: T); }
+        \\g :: (x: $F($A), y: $X/Show, v: Simd(f32, $L)) -> F(A) { return x; }
+        \\y: Gain(-0.5);
+        \\32 ::: instance Checksum { check :: () {} }
+        \\after :: 1;
+    );
+    #assert headers.language.diagnostics.count == 0;
+    header_procedure := symbol_named(&headers, "f");
+    where_name := symbol_named(&headers, "N");
+    #assert where_name >= 0 && headers.symbols[where_name].kind == 14;
+    #assert headers.symbols[where_name].scope == headers.symbols[header_procedure].body_scope;
+    size := symbol_named(&headers, "S");
+    #assert size >= 0 && headers.symbols[size].parent_symbol == symbol_named(&headers, "Box");
+    #assert symbol_named(&headers, "Some") >= 0 && symbol_named(&headers, "check") >= 0;
+    #assert symbol_named(&headers, "after") >= 0;
+    destroy_parsed_file(&headers);
 
     // `@` and `?` capture chains are walked without recursion, in source order.
     order := parse_file("main :: () { if v == { case .Some(first @ second); } }");

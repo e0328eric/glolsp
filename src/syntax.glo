@@ -421,10 +421,7 @@ syntax_procedure :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
         syntax_finish(parser, directive);
         syntax_child(parser, node, directive);
     }
-    if syntax_take(parser, "where") {
-        constraint := syntax_expression(parser, 0);
-        syntax_child(parser, node, constraint);
-    }
+    while syntax_take(parser, "where") syntax_where_part(parser, node);
     if !annotation && syntax_text(parser) == "{" {
         body := syntax_block(parser, false);
         parser.file.nodes[node].value_node = body;
@@ -901,12 +898,30 @@ syntax_declaration_ahead :: (parser: *const Syntax_Parser, at: ssize) -> bool {
         separator == ":::";
 }
 
+// After `where`: the compile-time block `{ ... }` (which replaced
+// `#specialize`), the short form `N :: e`, or a constraint expression. Each
+// stays in the tree so that its names resolve; the short form declares its
+// name in the header's scope, as the block form declares its names.
+syntax_where_part :: (parser: *Syntax_Parser, node: ssize) {
+    if syntax_text(parser) == "{" {
+        syntax_child(parser, node, syntax_block(parser));
+        return;
+    }
+    if parser.at < parser.file.language.tokens.count &&
+        parser.file.language.tokens[parser.at].kind == 1 &&
+        syntax_text(parser, syntax_next(parser, parser.at)) == "::" {
+        syntax_child(parser, node, syntax_declaration(parser));
+        return;
+    }
+    syntax_child(parser, node, syntax_expression(parser, 0));
+}
+
 // One directive before an aggregate's body. `#align` takes an expression
-// (`#align 16`, `#align size_of(T)`) and `#specialize` an expression or a
-// block; both stay in the tree so that their names resolve.
+// (`#align 16`, `#align size_of(T)`); it stays in the tree so that its names
+// resolve.
 syntax_aggregate_directive :: (parser: *Syntax_Parser, aggregate: ssize) {
     directive := syntax_text(parser);
-    if directive != "#align" && directive != "#specialize" {
+    if directive != "#align" {
         syntax_annotation(parser);
         return;
     }
@@ -915,7 +930,6 @@ syntax_aggregate_directive :: (parser: *Syntax_Parser, aggregate: ssize) {
     next := syntax_text(parser);
     if next == "{" {
         // An `#align` without its operand leaves the body's brace alone.
-        if directive == "#specialize" syntax_child(parser, statement, syntax_block(parser));
     } else if next != "" && !next.starts_with("#") && !syntax_declaration_ahead(parser, parser.at) {
         // As a type, `(32) {` is not a procedure literal: the older
         // `#align(32)` must not take the body.
@@ -958,8 +972,8 @@ syntax_aggregate :: (parser: *Syntax_Parser, owner: ssize) -> ssize {
         syntax_expect(parser, ")", "Expected ')' after aggregate parameters.");
     }
     while syntax_text(parser).starts_with("#") syntax_aggregate_directive(parser, node);
-    if syntax_take(parser, "where") {
-        syntax_child(parser, node, syntax_expression(parser, 0));
+    if syntax_text(parser) == "where" {
+        while syntax_take(parser, "where") syntax_where_part(parser, node);
     } else if syntax_text(parser) != "{" && syntax_text(parser) != "" &&
         !syntax_declaration_ahead(parser, parser.at) {
         // An enum's backing type or a union's tag type: `enum u16`, `union u8`.
