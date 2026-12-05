@@ -50,11 +50,12 @@ glolsp_copy_file :: (source: str, destination: str) -> bool {
     return true;
 }
 
-// `./build.exe install` does not copy libglosso.a, so an installation's archive
-// is a manual copy that can predate the compiler and std installed after it.
-// The server then reports newer std syntax as errors on imports. Modification
-// times only suggest this (a copy made before reinstalling the same build looks
-// older too), so this warns rather than failing the build.
+// `./build.exe install` installs libglosso.a with the compiler, but a
+// checkout's archive, or one copied by hand into an older installation, can
+// predate the compiler and std in use. The server then reports newer std
+// syntax as errors on imports. Modification times only suggest this (a copy
+// made before reinstalling the same build looks older too), so this warns
+// rather than failing the build.
 glolsp_warn_stale_static_library :: (library: str) {
     compiler := compiler_path();
     defer compiler.free();
@@ -70,8 +71,8 @@ glolsp_warn_stale_static_library :: (library: str) {
             \\  archive:  {}
             \\  compiler: {}
             \\glolsp links that frontend, so it may report newer std syntax as errors.
-            \\Rebuild it with ./build.exe libglosso in a Glosso checkout; for an installation,
-            \\copy the new build/libglosso/libglosso.a over the archive above.
+            \\Rebuild it with ./build.exe libglosso in a Glosso checkout, or reinstall with
+            \\./build.exe install, which installs the archive with the compiler.
             \\
         ,
         library,

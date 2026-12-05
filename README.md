@@ -18,10 +18,9 @@ build/glolsp --stdio
 `src/glosso.glo` imports `#export "Glosso"(IS_STATIC = true);`, so libglosso
 is linked into the executable from the compiling compiler's SDK
 (`<sdk>/libglosso.a`, `<sdk>/lib/libglosso.a`, or a checkout's
-`build/libglosso/libglosso.a`). Build the archive with `./build.exe libglosso`
-in a Glosso checkout; `./build.exe install` installs only the shared library,
-so copy `build/libglosso/libglosso.a` into an installation's prefix after each
-install. The compiler, standard library, and `libglosso.a` must come from the
+`build/libglosso/libglosso.a`). `./build.exe install` and `./build.exe publish`
+put the archive at the prefix root with the compiler and std of the same
+build; in a checkout, build it with `./build.exe libglosso`. The compiler, standard library, and `libglosso.a` must come from the
 same build: the archive is the frontend the server checks with, and an older
 one rejects newer syntax. The build warns when the archive is older than the
 compiler running it. For a custom installation prefix, use
