@@ -226,9 +226,68 @@ check_recovery :: () {
     deep_source.free();
 }
 
+// The generic-constraints syntax (glosso proposals/generic-constraints):
+// `#concept` classes, requirement members, associated members of any kind,
+// instance values, `#forall` parameter types and `#require` expressions.
+check_generic_constraints_syntax :: () {
+    constraints := parse_file(#string
+        \\Addable :: typeclass(T: type) #concept {
+        \\    #require(a: T, b: T) { r: T = a + b; }
+        \\}
+        \\Plain_Data :: typeclass(T: type) #concept(Is_Struct(T) || Is_Numeric(T)) {}
+        \\Sortable :: typeclass(S: type) where Iter_Cursor(S) #concept {
+        \\    Elem: type : Iter_Cursor(S).Item;
+        \\    BITS: comptime_int;
+        \\    NAME: str : "?";
+        \\    Item :: type;
+        \\    len :: (x: S) -> ssize;
+        \\    #require(a: Elem, b: Elem) { less: bool = a < b; }
+        \\    #require { #assert size_of(Elem) <= 64; }
+        \\}
+        \\Lifts :: typeclass(F: (type) -> type, C: Typeclass(type)) #concept {
+        \\    #require(A: type) where C(A) { #assert C(F(A)); }
+        \\}
+        \\All_Fields :: typeclass(T: type, C: Typeclass(type))
+        \\where {
+        \\    if !Is_Struct(T) return false;
+        \\}
+        \\#concept {}
+        \\u8 ::: instance Sortable {
+        \\    BITS :: 4 * 2;
+        \\    NAME :: "u8";
+        \\    Pointer :: Owned;
+        \\    With :: [..]_;
+        \\}
+        \\apply_both :: (f: #forall(A) (x: A) -> A, a: s32, b: bool) -> s32 { return f(a); }
+        \\show_two :: (f: #forall(A) (x: A) -> str where Show(A), a: s64) -> str { return f(a); }
+        \\get_x :: (v: $T) -> s64 where #require { T,, x; } { return v.x; }
+        \\main :: () {
+        \\    ok := Traversable(?_) && Foldable([..]_) && Functor(Pair(s64, _));
+        \\    #if !#require { ok.value; } { return; }
+        \\}
+        \\after :: 1;
+    );
+    if constraints.language.diagnostics.count > 0 {
+        for diagnostic: constraints.language.diagnostics.view() print("{} at {}\n",
+            diagnostic.message, diagnostic.start);
+    }
+    #assert constraints.language.diagnostics.count == 0;
+    sortable := symbol_named(&constraints, "Sortable");
+    #assert sortable >= 0;
+    for name: .["Elem", "BITS", "NAME", "Item", "len"] {
+        member := symbol_named(&constraints, name);
+        #assert member >= 0 && constraints.symbols[member].parent_symbol == sortable;
+    }
+    #assert symbol_named(&constraints, "apply_both") >= 0 && symbol_named(&constraints, "f") >= 0;
+    #assert symbol_named(&constraints, "get_x") >= 0 && symbol_named(&constraints, "main") >= 0;
+    #assert symbol_named(&constraints, "after") >= 0;
+    destroy_parsed_file(&constraints);
+}
+
 main :: () {
     check_current_syntax();
     check_recovery();
+    check_generic_constraints_syntax();
     source := #string
         \\#enable(public);
         \\

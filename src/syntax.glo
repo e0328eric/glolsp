@@ -637,6 +637,15 @@ syntax_primary :: (parser: *Syntax_Parser) -> ssize {
             if close >= 0 parser.at = syntax_next(parser, close);
         } else if text == "#code" && syntax_text(parser) == "{" {
             syntax_store(parser, node, .Value, syntax_block(parser));
+        } else if text == "#forall" && syntax_text(parser) == "(" {
+            // `#forall(A, N: comptime_int) (x: A) -> A where Show(A)`: the
+            // quantified binders are skipped, the signature is a procedure
+            // type and the `where` an expression whose names resolve.
+            close := parser.file.language.tokens[parser.at].matching;
+            if close >= 0 parser.at = syntax_next(parser, close);
+            syntax_store(parser, node, .Left, syntax_type_expression(parser, 2));
+            if syntax_take(parser, "where")
+                syntax_store(parser, node, .Value, syntax_expression(parser, 0));
         } else if text == "#string" {
             // The compiler accepts the `oneline` and `escape` modifiers in either order.
             while syntax_text(parser) == "," {
