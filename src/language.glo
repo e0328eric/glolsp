@@ -147,9 +147,9 @@ language_keyword_detail :: (name: str) -> str {
     case "using";
         return "Makes members available in the current scope.";
     case "cast";
-        return "Converts a value to an explicit type.";
+        return "Converts a value to an explicit type. Modifiers allow more: cast,const and cast,volatile drop a qualifier, cast,align raises a pointer's alignment, cast,pun reads memory as another type, cast,addr makes a pointer from an integer.";
     case "acast";
-        return "Converts a value to the expected type.";
+        return "Converts a value to the expected type, as a plain cast(T) does; it takes no modifiers.";
     case "where";
         return "Constrains a polymorphic declaration.";
     case "context";
@@ -358,7 +358,7 @@ language_lex :: (source: str, analysis: *Language_Analysis) {
             // tokens; both ranges still come from a single compiler token.
             text := source[start..end];
             if #partial text == {
-            case ".{", ".[", ".*", ".&";
+            case ".{", ".[", ".*", ".&", ".&!";
                 analysis.tokens.push(.{ .start = start, .end = start + 1, .kind = 6 });
                 analysis.tokens.push(.{ .start = start + 1, .end = end, .kind = 6 });
                 continue;

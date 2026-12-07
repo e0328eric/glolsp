@@ -57,6 +57,22 @@ check_current_syntax :: () {
     #assert scope_includes(&current, nested.scope, local.scope);
     destroy_parsed_file(&current);
 
+    // Pointer casts with modifiers, the many-pointer address, aligned pointers.
+    repaired := parse_file(#string
+        \\main :: () {
+        \\    f: f32 = 1.5;
+        \\    a := cast,pun(*u32) &f;
+        \\    b := f.&.cast,pun,const(*u32);
+        \\    c := &!f;
+        \\    d := f.&!;
+        \\    e: *#align 16 f32 = cast,align(*#align 16 f32) c;
+        \\    after := a;
+        \\}
+    );
+    #assert repaired.language.diagnostics.count == 0;
+    #assert symbol_named(&repaired, "after") >= 0 && symbol_named(&repaired, "e") >= 0;
+    destroy_parsed_file(&repaired);
+
     for source: .[
         "main :: () { value := #matrix .[1, 2; 3]; after := 1; }",
         "main :: () { value := #matrix [1, 2]; after := 1; }",

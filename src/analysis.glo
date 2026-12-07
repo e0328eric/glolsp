@@ -1479,6 +1479,9 @@ analysis_expression_type :: (
             if operator == "*" && span.start > expression.start && element > 0
                 result = workspace.types[element].element;
             else result = analysis_new_type(workspace, .Pointer, "", .{}, element);
+        case "&!";
+            // The many-pointer address `&!x` / `x.&!`.
+            result = analysis_new_type(workspace, .Array_Type, "", .{}, element);
         case "[", "[]", "[..]", "[*]";
             result = analysis_new_type(workspace, .Array_Type, "", .{}, element);
         case "...";

@@ -42,6 +42,40 @@ syntax_advance :: (parser: *Syntax_Parser) {
     parser.at = syntax_next(parser, parser.at);
 }
 
+// `cast,pun,const(T)`: the modifiers after `cast`, which say what the
+// conversion may do beyond a plain cast.
+syntax_skip_cast_modifiers :: (parser: *Syntax_Parser) {
+    while syntax_text(parser) == "," {
+        modifier := syntax_text(parser, syntax_next(parser, parser.at));
+        if modifier != "const" && modifier != "volatile" && modifier != "align" && modifier != "pun" &&
+           modifier != "addr"
+            return;
+        syntax_advance(parser);
+        syntax_advance(parser);
+    }
+}
+
+// `*#align 16 u8`: the alignment a pointer type promises, after `*`, `[*]`
+// or `[]`, among the qualifiers.
+syntax_skip_pointer_attributes :: (parser: *Syntax_Parser) {
+    while true {
+        if syntax_take(parser, "const") || syntax_take(parser, "volatile") continue;
+        if syntax_text(parser) == "#align" {
+            syntax_advance(parser);
+            if syntax_take(parser, "(") {
+                depth := 1;
+                while depth > 0 && parser.at < parser.file.language.tokens.count {
+                    if syntax_text(parser) == "(" depth += 1;
+                    if syntax_text(parser) == ")" depth -= 1;
+                    syntax_advance(parser);
+                }
+            } else syntax_advance(parser);
+            continue;
+        }
+        return;
+    }
+}
+
 syntax_take :: (parser: *Syntax_Parser, text: str) -> bool {
     if syntax_text(parser) != text return false;
     syntax_advance(parser);
@@ -538,20 +572,18 @@ syntax_primary :: (parser: *Syntax_Parser) -> ssize {
         if syntax_text(parser) != "]"
             syntax_store(parser, node, .Right, syntax_expression(parser, 0));
         syntax_expect(parser, "]", "Expected ']' in array type.");
-        _ := syntax_take(parser, "const");
-        _ := syntax_take(parser, "volatile");
+        syntax_skip_pointer_attributes(parser);
         previous_stop := parser.stop_aggregate;
         parser.stop_aggregate = true;
         syntax_store(parser, node, .Left, syntax_expression(parser, 10));
         parser.stop_aggregate = previous_stop;
         syntax_finish(parser, node);
         return node;
-    case "*", "**", "&", "!", "!!", "-", "+", "~", "?", "$", "..", "..=", "...",
+    case "*", "**", "&", "&!", "!", "!!", "-", "+", "~", "?", "$", "..", "..=", "...",
     "==", "!=", "<", ">", "<=", ">=";
         node := syntax_node(parser, .Unary);
         syntax_advance(parser);
-        _ := syntax_take(parser, "const");
-        _ := syntax_take(parser, "volatile");
+        syntax_skip_pointer_attributes(parser);
         syntax_store(parser, node, .Left, syntax_expression(parser, 10));
         syntax_finish(parser, node);
         return node;
@@ -581,6 +613,7 @@ syntax_primary :: (parser: *Syntax_Parser) -> ssize {
     case "cast", "acast";
         node := syntax_node(parser, .Unary);
         syntax_advance(parser);
+        syntax_skip_cast_modifiers(parser);
         if syntax_take(parser, "(") {
             syntax_store(parser, node, .Annotation, syntax_expression(parser, 0));
             syntax_expect(parser, ")", "Expected ')' after cast type.");
@@ -743,14 +776,16 @@ syntax_expression :: (parser: *Syntax_Parser, minimum: ssize) -> ssize {
                 if syntax_take(parser, "[") close = "]";
                 else syntax_advance(parser);
                 syntax_arguments(parser, node, close);
-            } else if syntax_text(parser) == "*" || syntax_text(parser) == "&" {
+            } else if syntax_text(parser) == "*" || syntax_text(parser) == "&" || syntax_text(parser) == "&!" {
                 parser.file.nodes[node].kind = .Unary;
                 parser.file.nodes[node].token = parser.at;
                 syntax_advance(parser);
             } else {
+                is_cast := syntax_text(parser) == "cast";
                 syntax_store(parser, node, .Right, syntax_node(parser, .Identifier));
                 parser.file.nodes[node].token = parser.at;
                 syntax_advance(parser);
+                if is_cast syntax_skip_cast_modifiers(parser);
             }
             syntax_finish(parser, node);
             left = node;
@@ -1247,7 +1282,7 @@ syntax_starts_operand :: (parser: *const Syntax_Parser, at: ssize) -> bool {
     token := parser.file.language.tokens[at];
     if token.kind == 1 || token.kind == 2 || token.kind == 3 || token.kind == 7 return true;
     if syntax_text(parser, at) == {
-    case "(", "[", ".", ".{", ".[", "?", "*", "&", "!", "-", "~", "$", "cast", "acast", "ifx",
+    case "(", "[", ".", ".{", ".[", "?", "*", "&", "&!", "!", "-", "~", "$", "cast", "acast", "ifx",
     "struct", "union", "enum", "null", "true", "false";
         return true;
     else;
