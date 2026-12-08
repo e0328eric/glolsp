@@ -1032,7 +1032,7 @@ workspace_completion_entry :: (
 ) {
     if directory && workspace_ignored_directory(entry) return;
     if !directory && !workspace_suffix(entry, ".glo")  return;
-    name := String_Builder.make_len_cap(.allocator = context.temp_allocator);
+    name := String_Builder.new(.allocator = context.temp_allocator);
     name.write_string(parent);
     if directory || load name.write_string(entry);
     else                 name.write_string(entry.substring_view(0, entry.count - 4));

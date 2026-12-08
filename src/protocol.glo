@@ -36,7 +36,7 @@ Rpc_Header :: struct {
 /// A builder that grows in temporary storage and is never freed. Its text lives
 /// until the server's next event, or the worker's next job.
 temp_builder :: () -> String_Builder {
-    return String_Builder.make_len_cap(.allocator = context.temp_allocator);
+    return String_Builder.new(.allocator = context.temp_allocator);
 }
 
 // A line on stderr; stdout carries only LSP frames.
@@ -242,7 +242,7 @@ rpc_read_frame :: (input: *File) -> Rpc_Frame {
         return .{ .status = 2, .reason = parsed.reason, .length = parsed.length };
     }
     length := parsed.length;
-    body := String_Builder.make_len_cap(length, length);
+    body := String_Builder.new(length, length);
     offset: ssize = 0;
     while offset < length {
         failed := false;
