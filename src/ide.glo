@@ -524,7 +524,7 @@ ide_completion_item :: (
     source: str,
     start: ssize,
     end: ssize,
-    label: str,
+    item_label: str,
     detail: str,
     kind: ssize,
     count: *ssize,
@@ -533,7 +533,7 @@ ide_completion_item :: (
     if count.* > 0 out.write_byte(#char ",");
     count.* += 1;
     out.write_string("{\"label\":");
-    write_json_string(out, label);
+    write_json_string(out, item_label);
     out.write_string(",\"detail\":");
     write_json_string(out, detail);
     out.write_string(",\"kind\":");
@@ -542,7 +542,7 @@ ide_completion_item :: (
     write_range(out, source, start, end);
     out.write_string(",\"newText\":");
     if insert_text.count > 0 write_json_string(out, insert_text);
-    else write_json_string(out, label);
+    else write_json_string(out, item_label);
     out.write_string("}}");
 }
 
@@ -871,16 +871,16 @@ ide_write_inlay_hints :: (
         ty := analysis_type(workspace, .{ .file = file, .symbol = i });
         fact := workspace_compiler_fact(workspace, file, symbol.selection_start, 1);
         if ty <= 0 && fact.type_name.count == 0 continue;
-        label := temp_builder();
-        label.write_string(": ");
-        if fact.type_name.count > 0 label.write_string(fact.type_name);
-        else analysis_write_type(&label, workspace, ty);
+        hint := temp_builder();
+        hint.write_string(": ");
+        if fact.type_name.count > 0 hint.write_string(fact.type_name);
+        else analysis_write_type(&hint, workspace, ty);
         if count > 0 out.write_byte(#char ",");
         count += 1;
         out.write_string("{\"position\":");
         write_position(out, position_at(workspace.files[file].source, symbol.selection_end));
         out.write_string(",\"kind\":1,\"label\":");
-        write_json_string(out, label.to_string());
+        write_json_string(out, hint.to_string());
         out.write_byte(#char "}");
     }
     out.write_byte(#char "]");

@@ -338,11 +338,11 @@ compiler_error :: (workspace: *Workspace, file: ssize, message: str) {
 }
 // The ABI returns arbitrary bytes. Bound each stream and replace invalid UTF-8
 // before including failed compile-time output in a JSON diagnostic.
-compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream: u32, label: str) {
+compiler_capture_output :: (out: *String_Builder, result: Glosso_Handle, stream: u32, stream_name: str) {
     captured := glosso_text(glosso_result_output(result, stream));
     if captured.count == 0 return;
     out.write_string("\n\nCompile-time ");
-    out.write_string(label);
+    out.write_string(stream_name);
     out.write_string(":\n");
     cursor: ssize = 0;
     limit: ssize = 16384;

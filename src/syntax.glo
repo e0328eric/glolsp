@@ -481,10 +481,10 @@ syntax_arguments :: (parser: *Syntax_Parser, parent: ssize, close: str) {
             parser.file.nodes[argument].kind == .Binary {
             assignment := parser.file.nodes[argument];
             if syntax_text(parser, assignment.token) == "=" && assignment.left >= 0 {
-                label := parser.file.nodes[assignment.left];
-                if label.kind == .Member && label.left < 0 && label.right >= 0 {
+                label_node := parser.file.nodes[assignment.left];
+                if label_node.kind == .Member && label_node.left < 0 && label_node.right >= 0 {
                     parser.file.nodes[argument].kind = .Field;
-                    parser.file.nodes[argument].token = label.token;
+                    parser.file.nodes[argument].token = label_node.token;
                     parser.file.nodes[argument].value_node = assignment.right;
                     parser.file.nodes[argument].left = -1;
                     parser.file.nodes[argument].right = -1;
@@ -864,9 +864,9 @@ syntax_import :: (parser: *Syntax_Parser, symbol: ssize) -> ssize {
         while syntax_text(parser) != "" && syntax_text(parser) != ")" {
             before := parser.at;
             // Argument labels are not references to caller declarations.
-            label := parser.at;
-            if syntax_text(parser, label) == "." label = syntax_next(parser, label);
-            next := syntax_next(parser, label);
+            label_token := parser.at;
+            if syntax_text(parser, label_token) == "." label_token = syntax_next(parser, label_token);
+            next := syntax_next(parser, label_token);
             if syntax_text(parser, next) == "=" {
                 parser.at = syntax_next(parser, next);
             }

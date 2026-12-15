@@ -152,10 +152,10 @@ analysis_call_argument :: (
         result.label = node;
     } else if expression.kind == .Binary && analysis_text(workspace, file, node) == "=" &&
         expression.left >= 0 {
-        label := workspace.files[file].syntax.nodes[expression.left];
-        if label.kind == .Member && label.left < 0 {
+        label_node := workspace.files[file].syntax.nodes[expression.left];
+        if label_node.kind == .Member && label_node.left < 0 {
             result.value = expression.right;
-            result.label = label.right;
+            result.label = label_node.right;
         }
     }
     if result.label >= 0 result.name = analysis_text(workspace, file, result.label);
@@ -1895,8 +1895,8 @@ analysis_diagnostics :: (workspace: *Workspace, file: ssize) {
                 analysis_suppress_diagnostics(syntax, i, &roles);
         }
         if node.kind == .Statement {
-            label := analysis_text(workspace, file, i);
-            if label.starts_with("#") || label == "case" || label == "using"
+            keyword := analysis_text(workspace, file, i);
+            if keyword.starts_with("#") || keyword == "case" || keyword == "using"
                 analysis_suppress_diagnostics(syntax, i, &roles);
         }
     }
