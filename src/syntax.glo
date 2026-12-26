@@ -1,8 +1,9 @@
 //! Error recovering syntax trees. Tokens and text borrow the parsed source.
-#export "model.glo";
 #import "model.glo";
 
 #enable(public);
+
+#export "model.glo";
 
 Syntax_Parser :: struct {
     file: Parsed_File;
@@ -18,6 +19,8 @@ Syntax_Parser :: struct {
     stop_aggregate: bool;
     match_subject: ssize = -1;
     type_context: bool;
+    // The first token of the `ifx` condition being parsed, or -1.
+    condition: ssize = -1;
 }
 
 syntax_text :: (parser: *const Syntax_Parser, at: ssize = -1) -> str {
@@ -276,6 +279,25 @@ syntax_is_procedure :: (parser: *const Syntax_Parser) -> bool {
     return false;
 }
 
+// Whether the value of an `ifx` starts here. In the condition, outside its
+// brackets, `(#import "kit.glo").name` after a space is that value: `(` would
+// otherwise call the operand before it.
+syntax_imported_value_ahead :: (parser: *const Syntax_Parser) -> bool {
+    tokens := parser.file.language.tokens.view();
+    if parser.condition < 0 || parser.at <= 0 || parser.at >= tokens.count return false;
+    if tokens[parser.at - 1].end == tokens[parser.at].start ||
+        syntax_text(parser, syntax_next(parser, parser.at)) != "#import" return false;
+    close := tokens[parser.at].matching;
+    if close < 0 || syntax_text(parser, syntax_next(parser, close)) != "." return false;
+    cursor := parser.condition;
+    while cursor < parser.at {
+        if tokens[cursor].matching > parser.at return false;
+        if tokens[cursor].matching > cursor cursor = tokens[cursor].matching;
+        cursor += 1;
+    }
+    return true;
+}
+
 // A delimiter that closes an enclosing construct. An unclosed list stops at
 // it instead of consuming it, so the enclosing block still ends there.
 syntax_closer :: (text: str) -> bool {
@@ -329,7 +351,8 @@ syntax_annotation :: (parser: *Syntax_Parser) {
     if directive == "#magic" || directive == "#foreign" {
         while parser.at < parser.file.language.tokens.count &&
             (
-                parser.file.language.tokens[parser.at].kind == 3 || parser.file.language.tokens[parser.at].kind == 1
+                parser.file.language.tokens[parser.at].kind == 3 || parser.file.language.tokens[parser.at].kind == 1 ||
+                syntax_text(parser) == "."
             ) syntax_advance(parser);
     }
 }
@@ -628,7 +651,10 @@ syntax_primary :: (parser: *Syntax_Parser) -> ssize {
         inner := parser.scope;
         parser.file.nodes[node].scope = inner;
         syntax_advance(parser);
+        outer_condition := parser.condition;
+        parser.condition = parser.at;
         condition := syntax_expression(parser, 0);
+        parser.condition = outer_condition;
         syntax_child(parser, node, condition);
         syntax_pattern_condition(parser, condition);
         _ := syntax_take(parser, "then");
@@ -645,7 +671,7 @@ syntax_primary :: (parser: *Syntax_Parser) -> ssize {
         parser.scope = outer;
         return node;
     case "#import", "#load", "#export", "#embed";
-        return syntax_import(parser, -1);
+        return syntax_import(parser, -1, text == "#import");
     else;
     }
     if kind == 7 && text != "#self" && text != "#Self_Type" {
@@ -791,6 +817,7 @@ syntax_expression :: (parser: *Syntax_Parser, minimum: ssize) -> ssize {
             left = node;
             continue;
         }
+        if text == "(" && syntax_imported_value_ahead(parser) break;
         if text == "(" || text == "[" {
             node_kind := Syntax_Kind.Call;
             close := ")";
@@ -837,14 +864,26 @@ syntax_expression :: (parser: *Syntax_Parser, minimum: ssize) -> ssize {
     return left;
 }
 
-syntax_import :: (parser: *Syntax_Parser, symbol: ssize) -> ssize {
+// Whether an operator's name, `<+>`, stands at the cursor as an item, or the
+// end of one, in a list of names.
+syntax_operator_listed :: (parser: *const Syntax_Parser) -> bool {
+    if syntax_precedence(syntax_text(parser)) == 0 return false;
+    following := syntax_text(parser, syntax_next(parser, parser.at));
+    return following == "," || following == "}";
+}
+
+/// An import, at its directive. One in an `expression` ends before what
+/// follows the module: `(#import "kit.glo").Point`.
+syntax_import :: (parser: *Syntax_Parser, symbol: ssize, expression: bool = false) -> ssize {
     node := syntax_node(parser, .Import);
     directive := syntax_text(parser);
     start := syntax_offset(parser);
     syntax_advance(parser);
     embedded := directive == "#embed";
+    hiding := false;
     while syntax_take(parser, ",") {
         if syntax_text(parser) == "embed" embedded = true;
+        if syntax_text(parser) == "hide" hiding = true;
         syntax_advance(parser);
         if syntax_text(parser) == "(" {
             close := parser.file.language.tokens[parser.at].matching;
@@ -875,18 +914,23 @@ syntax_import :: (parser: *Syntax_Parser, symbol: ssize) -> ssize {
         }
         syntax_expect(parser, ")", "Expected ')' after module arguments.");
     }
-    if syntax_take(parser, "{") {
+    names: ssize = -1;
+    names_end: ssize = -1;
+    if !expression && syntax_take(parser, "{") {
+        names = parser.at;
         while syntax_text(parser) != "" && syntax_text(parser) != "}" {
             before := parser.at;
-            // Selected names belong to the imported module, not local scope.
+            // Listed names belong to the imported module, not local scope.
             while parser.at < parser.file.language.tokens.count &&
-                (parser.file.language.tokens[parser.at].kind == 1 || syntax_text(parser) == ".")
+                (parser.file.language.tokens[parser.at].kind == 1 || syntax_text(parser) == "." ||
+                    syntax_operator_listed(parser))
                 syntax_advance(parser);
             if parser.at == before || !syntax_take(parser, ",") break;
         }
-        syntax_expect(parser, "}", "Expected '}' after selected module names.");
+        names_end = parser.at;
+        syntax_expect(parser, "}", "Expected '}' after listed module names.");
     }
-    _ := syntax_take(parser, ";");
+    if !expression _ := syntax_take(parser, ";");
     syntax_finish(parser, node);
     parser.file.imports.push(
         .{
@@ -899,9 +943,35 @@ syntax_import :: (parser: *Syntax_Parser, symbol: ssize) -> ssize {
             .load = directive == "#load",
             .exported = directive == "#export",
             .embedded = embedded,
+            .expression = expression,
+            .names = names,
+            .names_end = names_end,
+            .hiding = hiding,
+            .is_public = parser.is_public,
+            .is_unit = parser.is_unit,
         }
     );
     return node;
+}
+
+/// The next path of a list of names, `Point` or `Shapes.Line`, from `at`: its
+/// first token, or -1 at the end, with `at` moved past it.
+syntax_listed_name :: (file: *const Parsed_File, dependency: Syntax_Import, at: *ssize) -> ssize {
+    if at.* < dependency.names at.* = dependency.names;
+    first: ssize = -1;
+    while at.* < dependency.names_end {
+        token := file.language.tokens[at.*];
+        if token.kind != 4 {
+            if file.source[token.start..token.end] == "," {
+                at.* += 1;
+                if first >= 0 break;
+                continue;
+            }
+            if first < 0 first = at.*;
+        }
+        at.* += 1;
+    }
+    return first;
 }
 
 syntax_module_parameters :: (parser: *Syntax_Parser) -> ssize {
@@ -1407,6 +1477,34 @@ syntax_block :: (
     return node;
 }
 
+// The macro a loop names, `each` of `for :each x: xs` or a path to it:
+// `Kit.each`, `(#import "kit.glo").each`. The variables follow it.
+syntax_loop_expansion :: (parser: *Syntax_Parser) -> ssize {
+    expansion: ssize = -1;
+    if syntax_text(parser) == "(" expansion = syntax_primary(parser);
+    else if parser.at < parser.file.language.tokens.count &&
+        parser.file.language.tokens[parser.at].kind == 1 {
+        expansion = syntax_node(parser, .Identifier);
+        syntax_advance(parser);
+    }
+    while expansion >= 0 && syntax_text(parser) == "." {
+        token := parser.at;
+        syntax_advance(parser);
+        node := syntax_node(parser, .Member, token);
+        parser.file.nodes[node].left = expansion;
+        parser.file.nodes[node].start = parser.file.nodes[expansion].start;
+        if syntax_member_follows(parser, token) {
+            syntax_store(parser, node, .Right, syntax_node(parser, .Identifier));
+            parser.file.nodes[node].token = parser.at;
+            syntax_advance(parser);
+        }
+        syntax_finish(parser, node);
+        expansion = node;
+    }
+    if expansion < 0 syntax_error(parser, "Expected the name of a loop macro after ':'.");
+    return expansion;
+}
+
 syntax_control :: (
     parser: *Syntax_Parser,
     kind: Syntax_Kind,
@@ -1418,6 +1516,8 @@ syntax_control :: (
     parser.file.nodes[node].scope = parser.scope;
     syntax_advance(parser);
     if kind == .For {
+        _ := syntax_take(parser, "<");
+        if syntax_take(parser, ":") syntax_child(parser, node, syntax_loop_expansion(parser));
         _ := syntax_take(parser, "*");
         before := parser.at;
         cursor := before;
@@ -1742,9 +1842,9 @@ parse_file :: (source: str) -> Parsed_File {
 
 destroy_parsed_file :: (file: *Parsed_File) {
     destroy_language(&file.language);
-    file.nodes.free();
-    file.symbols.free();
-    file.scopes.free();
-    file.imports.free();
-    file.usings.free();
+    file.nodes.reset();
+    file.symbols.reset();
+    file.scopes.reset();
+    file.imports.reset();
+    file.usings.reset();
 }

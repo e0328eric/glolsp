@@ -621,9 +621,9 @@ analyze_language :: (source: str) -> Language_Analysis {
 }
 
 destroy_language :: (analysis: *Language_Analysis) {
-    analysis.tokens.free();
-    analysis.symbols.free();
-    analysis.diagnostics.free();
+    analysis.tokens.reset();
+    analysis.symbols.reset();
+    analysis.diagnostics.reset();
 }
 
 /// Returns the token index at a byte offset, or -1 outside a token.

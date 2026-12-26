@@ -1,2 +1,5 @@
 //! One frontend instance, linked statically into the server executable.
+
+#enable(public);
+
 #export "Glosso"(IS_STATIC = true);

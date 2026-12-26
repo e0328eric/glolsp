@@ -107,6 +107,10 @@ Import completion lists standard modules after `#import ` and inside quoted
 paths, including incomplete strings. Before the opening quote, accepting a
 module inserts the quotes as well. Incomplete directives remain editable and
 report compiler diagnostics without terminating the server.
+`(#import "kit.glo").` completes the names of that module, whose own names do not
+become plain names of the file. The list of an import limits what it offers:
+`{ Point }` to those names, `#import,hide "kit.glo" { Point };` to the others.
+Definition, references and rename reach the names in such a list.
 
 Navigation and completion combine an error-tolerant Glosso parser with checked
 facts from libglosso. Compiler-generated top-level functions, constants, globals,
@@ -184,7 +188,7 @@ Use these `initializationOptions`:
     "scanWorkspace": false,
     "maxFiles": 4096,
     "rootsAsModulePaths": false,
-    "comptimeStepLimit": 16777216
+    "comptimeStepLimit": 2097152
 }
 ```
 
@@ -214,8 +218,9 @@ Standard-library precedence is `stdPath`, `GLOSSO_STD`, the project's
 then `$HOME/.local/glosso/std` (the standard library's home-directory query
 supplies the platform equivalent on Windows).
 Import completion and compiler diagnostics use this same directory.
-The instruction limit applies per compile-time interpreter invocation; zero
-means unlimited. Normal compiler I/O is captured inside libglosso so a Glosso
+`comptimeStepLimit` counts the loop iterations and procedure calls of one
+compile-time evaluation, as `GLOSSO_COMPTIME_STEP_LIMIT` does for
+`glosso compile`, and has its default; zero means unlimited. Normal compiler I/O is captured inside libglosso so a Glosso
 `print` at compile time cannot break JSON-RPC framing. At startup the server
 also moves its LSP streams to private handles, so compile-time code and
 subprocesses read an empty standard input (`/dev/null` or `NUL`) and their
@@ -227,7 +232,7 @@ stderr. Failed analysis includes
 captured stdout and stderr in its first diagnostic, limited to 16 KiB per stream.
 Bindgen and library lookup use the SDK beside the selected standard library.
 Compilation has the same host I/O/FFI semantics as the compiler; it is not a
-sandbox, and native calls are not interrupted by the instruction budget.
+sandbox, and native calls are not interrupted by the iteration budget.
 Nested builds, such as `compile_file` in a build script's `#comptime`, need the
 code-generation driver and are not run: compile-time evaluation stops at the
 call, and libglosso's refusal is not reported as a diagnostic. libglosso's C

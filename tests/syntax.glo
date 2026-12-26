@@ -300,10 +300,145 @@ check_generic_constraints_syntax :: () {
     destroy_parsed_file(&constraints);
 }
 
+node_text :: (file: *const Parsed_File, node: ssize) -> str {
+    return file.source[file.nodes[node].start..file.nodes[node].end];
+}
+
+listed_names :: (file: *const Parsed_File, index: ssize) -> str {
+    out: String_Builder;
+    at := file.imports[index].names;
+    token := syntax_listed_name(file, file.imports[index], &at);
+    while token >= 0 {
+        span := file.language.tokens[token];
+        out.write_string(file.source[span.start..span.end]);
+        out.write_string(" ");
+        token = syntax_listed_name(file, file.imports[index], &at);
+    }
+    return out.into_string();
+}
+
+// `(#import "kit.glo").Point` wherever a name can stand.
+check_import_expressions :: () {
+    file := parse_file(#string
+        \\Spot :: (#import "kit.glo").Point;
+        \\held: (#import "kit.glo").Point = (#import "kit.glo"(SIZE = 8)).origin();
+        \\Backend :: ifx OUT.os == .Windows #import "windows.glo" else #import "unix.glo";
+        \\Spot ::: instance (#import "kit.glo").Area { area :: (#self) -> s64 { return 1; } }
+        \\puts :: (text: cstr) -> s32 #foreign (#import "kit.glo").libc "puts";
+        \\exit :: (status: s32) #foreign Kit.libc "exit";
+        \\each_area :: (shapes: ...(#import "kit.glo").Area) -> (#import "kit.glo").Point { return held; }
+        \\Kit :: #import "kit.glo";
+        \\main :: () {
+        \\    Csv :: #import "csv.glo";
+        \\    (#import "Io").print("text");
+        \\    chosen := ifx ready (#import "a.glo").make(1) else (#import "b.glo").make(2);
+        \\    called := ifx ready(#import "c.glo").flag 1 else 2;
+        \\    inside := ifx ready(1 + check (#import "d.glo").flag) 1 else 2;
+        \\    if (#import "e.glo").FLAG { taken := 1; }
+        \\    after := 1;
+        \\}
+        \\last :: 1;
+    );
+    for diagnostic: file.language.diagnostics.view() print("{} at {}\n", diagnostic.message, diagnostic.start);
+    #assert file.language.diagnostics.count == 0;
+    for name: .["Spot", "held", "Backend", "puts", "exit", "Kit", "Csv", "taken", "after", "last"]
+        #assert symbol_named(&file, name) >= 0;
+    for i: 0..file.imports.count {
+        dependency := file.imports[i];
+        alias := dependency.symbol >= 0;
+        #assert dependency.expression == !alias;
+        if alias #assert file.symbols[dependency.symbol].name == "Kit" ||
+            file.symbols[dependency.symbol].name == "Csv";
+    }
+    module := file.nodes[file.symbols[symbol_named(&file, "Spot")].value_node];
+    #assert module.kind == .Member && node_text(&file, module.left) == "(#import \"kit.glo\")";
+    #assert file.symbols[symbol_named(&file, "Backend")].kind == 14;
+
+    // After a space the parentheses hold the value; next to a name they call it.
+    chosen := file.nodes[file.symbols[symbol_named(&file, "chosen")].value_node];
+    condition := chosen.first_child;
+    value := file.nodes[condition].next_sibling;
+    #assert chosen.kind == .If && node_text(&file, condition) == "ready";
+    #assert node_text(&file, value) == "(#import \"a.glo\").make(1)";
+    #assert node_text(&file, file.nodes[value].next_sibling) == "(#import \"b.glo\").make(2)";
+    called := file.nodes[file.symbols[symbol_named(&file, "called")].value_node];
+    #assert node_text(&file, called.first_child) == "ready(#import \"c.glo\").flag";
+    inside := file.nodes[file.symbols[symbol_named(&file, "inside")].value_node];
+    #assert node_text(&file, inside.first_child) == "ready(1 + check (#import \"d.glo\").flag)";
+    destroy_parsed_file(&file);
+
+    // An unfinished one ends where the buffer does, or at its line's end.
+    for source: .[
+        "x := (#import \"kit.glo\").;\nafter :: 1;",
+        "x := (#import \"kit.glo\");\nafter :: 1;",
+        "x := (#import );\nafter :: 1;",
+        "x: (#import \"kit.glo\").\nafter :: 1;",
+    ] {
+        unfinished := parse_file(source);
+        #assert symbol_named(&unfinished, "after") >= 0;
+        #assert unfinished.imports.count == 1 && unfinished.imports[0].expression;
+        destroy_parsed_file(&unfinished);
+    }
+}
+
+check_import_lists :: () {
+    file := parse_file(#string
+        \\#import,hide "forum.glo" { Thread, Shapes.Point, /* the operator */ <+> };
+        \\Forum :: #import,hide "forum.glo"(SIZE = 8) { Thread };
+        \\#export,hide "forum.glo" { Post, };
+        \\#import "kit.glo" { Point };
+        \\#import "kit.glo";
+        \\after :: 1;
+    );
+    #assert file.language.diagnostics.count == 0;
+    #assert file.imports.count == 5 && symbol_named(&file, "after") >= 0;
+    names :: .["Thread Shapes <+> ", "Thread ", "Post ", "Point ", ""];
+    for i: 0..file.imports.count {
+        dependency := file.imports[i];
+        #assert !dependency.expression && dependency.hiding == (i < 3);
+        #assert (dependency.names >= 0) == (i < 4);
+        listed := listed_names(&file, i);
+        #assert listed == names[i];
+        listed.free();
+    }
+    #assert file.imports[2].exported;
+    destroy_parsed_file(&file);
+}
+
+check_loop_headers :: () {
+    file := parse_file(#string
+        \\main :: () {
+        \\    for < x: xs { a := x; }
+        \\    for :each x, i: xs { b := x; }
+        \\    for < :Kit.each *x: xs { c := x; }
+        \\    for :(#import "kit.glo").each x: xs { d := x; }
+        \\    for :each xs { e := it; }
+        \\    after := 1;
+        \\}
+    );
+    #assert file.language.diagnostics.count == 0;
+    outside := file.symbols[symbol_named(&file, "after")].scope;
+    variables: ssize = 0;
+    for symbol: file.symbols.view() {
+        if symbol.name != "x" && symbol.name != "i" continue;
+        variables += 1;
+        #assert symbol.scope != outside && scope_includes(&file, symbol.scope, outside);
+    }
+    #assert variables == 5;
+    for name: .["a", "b", "c", "d", "e"] {
+        local := file.symbols[symbol_named(&file, name)];
+        #assert local.scope != outside && scope_includes(&file, local.scope, outside);
+    }
+    destroy_parsed_file(&file);
+}
+
 main :: () {
     check_current_syntax();
     check_recovery();
     check_generic_constraints_syntax();
+    check_import_expressions();
+    check_import_lists();
+    check_loop_headers();
     source := #string
         \\#enable(public);
         \\

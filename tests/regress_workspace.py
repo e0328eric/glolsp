@@ -125,7 +125,7 @@ class WorkspaceRegressions(unittest.TestCase):
         (modules / "Foo.glo").write_text("#enable(public);\n\nfoo_function::()->s32{return 1;}\n")
         project = self.root / "project"
         project.mkdir()
-        (project / "reexport.glo").write_text('#export "Foo";\n')
+        (project / "reexport.glo").write_text('#enable(public);\n#export "Foo";\n')
         client = self.start(project, {"importPaths": [str(modules)]})
         uri = (project / "main.glo").as_uri()
         source = '#import "./reexport.glo";\nx::()->s32{return foo_fu' + 'nction();}\n'

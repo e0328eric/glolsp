@@ -1182,7 +1182,8 @@ ide_write_code_actions :: (
             if owner < 0 || owner == file || workspace.files[owner].generated continue;
             imported := false;
             for edge: workspace.files[file].imports.view() {
-                if edge.target == owner imported = true;
+                if edge.target == owner &&
+                    !workspace.files[file].syntax.imports[edge.declaration].expression imported = true;
             }
             if imported continue;
             for symbol: workspace.files[target].syntax.symbols.view() {

@@ -122,7 +122,7 @@ Workspace :: struct {
     roots_as_module_paths: bool;
     compiler_applies: ssize;
     source_limit: ssize = 16 * 1024 * 1024;
-    compiler_step_limit: u64 = 16777216;
+    compiler_step_limit: u64 = 2097152;
     import_depth: ssize;
     revision: ssize;
     generation: ssize;
@@ -519,19 +519,19 @@ workspace_untitled_path :: (index: ssize) -> str {
 
 workspace_clear_compiler_facts :: (file: *Source_File) {
     for binding: file.compiler_bindings.view() binding.name.free();
-    file.compiler_bindings.free();
+    file.compiler_bindings.reset();
     for fact: file.compiler_facts.view() fact.type_name.free();
-    file.compiler_facts.free();
+    file.compiler_facts.reset();
     file.compiler_binding_keys.reset();
     file.compiler_fact_keys.reset();
-    file.compiler_fact_order.free();
+    file.compiler_fact_order.reset();
     file.compiler_fact_span = 0;
-    file.generated_files.free();
+    file.generated_files.reset();
 }
 
 /// Rebuilds the offset index after facts were added.
 workspace_index_compiler_facts :: (file: *Source_File) {
-    file.compiler_fact_order.free();
+    file.compiler_fact_order.reset();
     file.compiler_fact_span = 0;
     for fact, index: file.compiler_facts.view() {
         file.compiler_fact_order.push((cast(u64) fact.start << 32) | cast(u64) index);
@@ -597,7 +597,7 @@ workspace_clear_semantics :: (file: *Source_File) {
 workspace_clear_syntax :: (file: *Source_File) {
     workspace_clear_semantics(file);
     destroy_parsed_file(&file.syntax);
-    file.imports.free();
+    file.imports.reset();
 }
 
 /// Clearing a file retains its identity; references never change to another file.
@@ -623,7 +623,7 @@ workspace_unload :: (workspace: *Workspace, index: ssize) {
 
 workspace_clear_aliases :: (file: *Source_File) {
     for alias: file.aliases.view() alias.free();
-    file.aliases.free();
+    file.aliases.reset();
     file.open = false;
 }
 
@@ -642,16 +642,16 @@ workspace_destroy :: (workspace: *Workspace) {
         file.path.free();
         file.uri.free();
     }
-    workspace.files.free();
+    workspace.files.reset();
     workspace.counted_files = 0;
     for root: workspace.roots.view() root.free();
-    workspace.roots.free();
+    workspace.roots.reset();
     for uri: workspace.root_uris.view() uri.free();
-    workspace.root_uris.free();
+    workspace.root_uris.reset();
     for path: workspace.import_paths.view() path.free();
-    workspace.import_paths.free();
+    workspace.import_paths.reset();
     for path: workspace.project_paths.view() path.free();
-    workspace.project_paths.free();
+    workspace.project_paths.reset();
     workspace.std_path.free();
     workspace.std_override.free();
     workspace.project_std_path.free();
@@ -662,12 +662,8 @@ workspace_destroy :: (workspace: *Workspace) {
     workspace.project_std_path = empty;
     workspace.std_default = empty;
     workspace.prelude = -1;
-    for i: 0..workspace.types.count {
-        workspace.types[i].parameters.free();
-        workspace.types[i].arguments.free();
-    }
-    workspace.types.free();
-    workspace.unit_owners.free();
+    workspace.types.reset();
+    workspace.unit_owners.reset();
 }
 
 /// `file_limit` bounds discovered files only: an editor buffer, the prelude,

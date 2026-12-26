@@ -1,5 +1,4 @@
 //! Workspace semantic analysis. All references bind to a declaration identity.
-#export "workspace.glo";
 #import "workspace.glo";
 #import "model.glo";
 #import "syntax.glo";
@@ -10,10 +9,13 @@
 
 #enable(public);
 
+#export "workspace.glo";
+
 Analysis_Type_View :: struct {
     kind: Type_Kind;
     name: str;
     symbol: Symbol_Id;
+    seen_through: Symbol_Id;
     element: Type_Id;
     matrix_rows: ssize;
     matrix_columns: ssize;
@@ -28,6 +30,7 @@ analysis_type_view :: (workspace: *const Workspace, id: Type_Id) -> Analysis_Typ
         .kind = value.kind,
         .name = value.name,
         .symbol = value.symbol,
+        .seen_through = value.seen_through,
         .element = value.element,
         .return_type = value.return_type,
         .matrix_rows = value.matrix_rows,
@@ -98,6 +101,58 @@ analysis_import_target :: (workspace: *const Workspace, file: ssize, index: ssiz
     return -1;
 }
 
+// Whether an import makes its module's names plain names of the file: one
+// with a name of its own, `Kit :: #import "kit.glo"`, and one in an expression,
+// `(#import "kit.glo").Point`, do not.
+analysis_import_plain :: (dependency: Syntax_Import) -> bool {
+    return dependency.symbol < 0 && !dependency.expression;
+}
+
+// Whether the list of an import, if any, lets `found` through. `{ Show }`
+// brings only what it names and `,hide` all but that. A typeclass stands for
+// its operations too, and a path, `Shapes.Point`, for the namespace it opens,
+// which hiding a name of leaves there.
+analysis_import_brings :: (
+    workspace: *const Workspace,
+    file: ssize,
+    dependency: Syntax_Import,
+    found: Symbol_Id,
+) -> bool {
+    if dependency.names < 0 return true;
+    if !analysis_valid(workspace, found) return false;
+    declared := &workspace.files[found.file].syntax;
+    name := declared.symbols[found.symbol].name;
+    class_name := name;
+    owner := analysis_typeclass_owner(declared, found.symbol);
+    if owner >= 0 class_name = declared.symbols[owner].name;
+    syntax := &workspace.files[file].syntax;
+    at := dependency.names;
+    listed := syntax_listed_name(syntax, dependency, &at);
+    while listed >= 0 {
+        text := language_token_text(syntax.source, &syntax.language, listed);
+        path := language_token_text(
+            syntax.source,
+            &syntax.language,
+            language_next_code(&syntax.language, listed)
+        ) == ".";
+        if (text == name || text == class_name) && !(path && dependency.hiding)
+            return !dependency.hiding;
+        listed = syntax_listed_name(syntax, dependency, &at);
+    }
+    return dependency.hiding;
+}
+
+// A module that a file imports itself is not also brought by the compiler:
+// `#import,hide "Prelude" { print };` leaves `print` out.
+analysis_implicit_prelude :: (workspace: *const Workspace, file: ssize) -> bool {
+    if workspace.prelude < 0 || file == workspace.prelude return false;
+    for edge: workspace.files[file].imports.view() {
+        if edge.target == workspace.prelude &&
+            analysis_import_plain(workspace.files[file].syntax.imports[edge.declaration]) return false;
+    }
+    return true;
+}
+
 analysis_same_unit :: (
     workspace: *const Workspace,
     file: ssize,
@@ -109,7 +164,7 @@ analysis_same_unit :: (
 }
 
 analysis_initialize_units :: (workspace: *Workspace) {
-    workspace.unit_owners.free();
+    workspace.unit_owners.reset();
     for i: 0..workspace.files.count workspace.unit_owners.push(i);
     standard: ssize = -1;
     for file: 0..workspace.files.count {
@@ -299,8 +354,15 @@ analysis_export_owner :: (syntax: *const Parsed_File, symbol: ssize) -> ssize {
     return -1;
 }
 
+// How many `#export`s with lists in a row are followed: two modules can
+// export each other's names.
+ANALYSIS_EXPORT_LISTS :: 16;
+
 // Module boundaries expose public declarations and their typeclass operations;
-// only explicit exports are transitive.
+// only explicit exports are transitive. An `#export` passes its module's names
+// on to the audience of its region, as a declaration there is visible to it:
+// every importer from a public region, the unit's own files from a `unit`
+// region, and no one from a private region, where the compiler rejects it.
 analysis_exported :: (
     workspace: *const Workspace,
     file: ssize,
@@ -336,10 +398,19 @@ analysis_exported :: (
         }
         for i: 0..syntax.imports.count {
             dependency := syntax.imports[i];
-            if dependency.symbol >= 0 ||
+            if !analysis_import_plain(dependency) ||
                 (!dependency.exported && !(dependency.load && dependency.embedded)) continue;
+            if dependency.exported && !(dependency.is_public &&
+                (!dependency.is_unit || (!public_only && current == file))) continue;
             target := analysis_import_target(workspace, current, i);
             if target < 0 continue;
+            if dependency.names >= 0 {
+                if depth >= ANALYSIS_EXPORT_LISTS continue;
+                found := analysis_exported(workspace, target, name, true, depth + 1);
+                if found.symbol >= 0 &&
+                    analysis_import_brings(workspace, current, dependency, found) return found;
+                continue;
+            }
             seen := false;
             for existing: pending.view() if existing == target seen = true;
             if !seen pending.push(target);
@@ -467,18 +538,18 @@ analysis_lookup :: (
     }
     for i: 0..syntax.imports.count {
         dependency := syntax.imports[i];
-        if dependency.symbol >= 0 || (dependency.embedded && !dependency.load) continue;
+        if !analysis_import_plain(dependency) || (dependency.embedded && !dependency.load) continue;
         target := analysis_import_target(workspace, file, i);
         if target < 0 continue;
         found := analysis_exported(workspace, target, name, true, 0);
-        if found.symbol >= 0 return found;
+        if found.symbol >= 0 && analysis_import_brings(workspace, file, dependency, found) return found;
     }
     for other: 0..workspace.files.count {
         if other == file || !analysis_same_unit(workspace, file, other) continue;
         found := analysis_exported(workspace, other, name, false, 0);
         if found.symbol >= 0 return found;
     }
-    if workspace.prelude >= 0 && file != workspace.prelude {
+    if analysis_implicit_prelude(workspace, file) {
         found := analysis_exported(workspace, workspace.prelude, name, true, 0);
         if found.symbol >= 0 return found;
     }
@@ -884,8 +955,17 @@ analysis_member :: (
     value := analysis_type_view(workspace, base);
     if value.kind == .Pointer || value.kind == .Array_Type
         return analysis_member(workspace, value.element, name, from_file);
-    if value.kind == .Module
-        return analysis_exported(workspace, value.symbol.file, name, true, 0);
+    if value.kind == .Module {
+        found := analysis_exported(workspace, value.symbol.file, name, true, 0);
+        through := value.seen_through;
+        if through.file >= 0 && !analysis_import_brings(
+            workspace,
+            through.file,
+            workspace.files[through.file].syntax.imports[through.symbol],
+            found
+        ) return .{};
+        return found;
+    }
     if !analysis_valid(workspace, value.symbol) return .{};
     syntax := &workspace.files[value.symbol.file].syntax;
     symbols := &workspace.files[value.symbol.file].semantic.index;
@@ -1561,6 +1641,12 @@ analysis_expression_type :: (
                 scope = workspace.files[file].syntax.scopes[scope].parent;
             }
         }
+    case .Import;
+        for i: 0..workspace.files[file].syntax.imports.count {
+            dependency := workspace.files[file].syntax.imports[i];
+            if dependency.node == node && dependency.expression
+                result = analysis_module_type(workspace, file, i, dependency.path);
+        }
     case .Procedure;
         {
             if expression.symbol >= 0 {
@@ -1589,6 +1675,63 @@ analysis_expression_type :: (
     return result;
 }
 
+// The module that an import of `file` names; its members are the names the
+// import lets through.
+analysis_module_type :: (workspace: *Workspace, file: ssize, index: ssize, name: str) -> Type_Id {
+    target := analysis_import_target(workspace, file, index);
+    if target < 0 return 0;
+    through: Symbol_Id;
+    if workspace.files[file].syntax.imports[index].names >= 0
+        through = .{ .file = file, .symbol = index };
+    for i: 0..workspace.types.count {
+        existing := analysis_type_view(workspace, i);
+        if existing.kind == .Module && existing.name == name && existing.symbol.file == target &&
+            existing.seen_through.file == through.file &&
+            existing.seen_through.symbol == through.symbol return i;
+    }
+    workspace.types.push(
+        .{
+            .kind = .Module,
+            .name = name,
+            .symbol = .{ .file = target },
+            .seen_through = through,
+        }
+    );
+    return workspace.types.count - 1;
+}
+
+// The names in the braces of an import are the module's own.
+analysis_bind_listed :: (workspace: *Workspace, file: ssize) {
+    for i: 0..workspace.files[file].syntax.imports.count {
+        dependency := workspace.files[file].syntax.imports[i];
+        target := analysis_import_target(workspace, file, i);
+        if dependency.names < 0 || target < 0 continue;
+        at := dependency.names;
+        token := syntax_listed_name(&workspace.files[file].syntax, dependency, &at);
+        while token >= 0 {
+            syntax := &workspace.files[file].syntax;
+            found := analysis_exported(
+                workspace,
+                target,
+                language_token_text(syntax.source, &syntax.language, token),
+                true,
+                0
+            );
+            while analysis_valid(workspace, found) {
+                workspace.files[file].semantic.bindings[token] = found;
+                // `Shapes.Point`: a name of the module or type before the dot.
+                token = language_next_code(&workspace.files[file].syntax.language, token);
+                syntax := &workspace.files[file].syntax;
+                if language_token_text(syntax.source, &syntax.language, token) != "." break;
+                token = language_next_code(&syntax.language, token);
+                name := language_token_text(syntax.source, &syntax.language, token);
+                found = analysis_member(workspace, analysis_type(workspace, found), name, file);
+            }
+            token = syntax_listed_name(&workspace.files[file].syntax, dependency, &at);
+        }
+    }
+}
+
 analysis_type :: (workspace: *Workspace, id: Symbol_Id) -> Type_Id {
     if !analysis_valid(workspace, id) return 0;
     cached := workspace.files[id.file].semantic.symbol_types[id.symbol];
@@ -1608,14 +1751,8 @@ analysis_type :: (workspace: *Workspace, id: Symbol_Id) -> Type_Id {
     case 2;
         for i: 0..workspace.files[id.file].syntax.imports.count {
             dependency := workspace.files[id.file].syntax.imports[i];
-            if dependency.symbol != id.symbol continue;
-            target := analysis_import_target(workspace, id.file, i);
-            if target >= 0 result = analysis_new_type(
-                workspace,
-                .Module,
-                declaration.name,
-                .{ .file = target }
-            );
+            if dependency.symbol == id.symbol
+                result = analysis_module_type(workspace, id.file, i, declaration.name);
         }
     case 26;
         result = analysis_new_type(workspace, .Generic, declaration.name, id);
@@ -2044,11 +2181,7 @@ analysis_eager_file :: (workspace: *const Workspace, file: ssize) -> bool {
 analysis_prepare :: (workspace: *Workspace) {
     if workspace.analyzed_generation == workspace.generation return;
     workspace_refresh_relevance(workspace);
-    for i: 0..workspace.types.count {
-        workspace.types[i].parameters.free();
-        workspace.types[i].arguments.free();
-    }
-    workspace.types.free();
+    workspace.types.reset();
     workspace.types.push(.{ .kind = .Unknown, .name = "unknown" });
     analysis_initialize_units(workspace);
     for i: 0..workspace.files.count analysis_initialize_file(workspace, i);
@@ -2067,6 +2200,7 @@ analyze_document :: (workspace: *Workspace, file: ssize) {
         _ := analysis_type(workspace, .{ .file = file, .symbol = symbol });
     for node: 0..workspace.files[file].syntax.nodes.count
         _ := analysis_expression_type(workspace, file, node);
+    analysis_bind_listed(workspace, file);
     analysis_diagnostics(workspace, file);
     for i: 0..workspace.files[file].compiler_facts.count {
         fact := workspace.files[file].compiler_facts[i];
@@ -2127,6 +2261,23 @@ analysis_push_unique :: (symbols: *[..]Symbol_Id, symbol: Symbol_Id) {
     symbols.push(symbol);
 }
 
+// The exports of `target` that the list of `dependency` lets through.
+analysis_collect_listed :: (
+    workspace: *const Workspace,
+    file: ssize,
+    dependency: Syntax_Import,
+    target: ssize,
+    symbols: *[..]Symbol_Id,
+    depth: ssize,
+) {
+    exported: [..]Symbol_Id;
+    defer exported.free();
+    analysis_collect_exports(workspace, target, true, &exported, depth);
+    for found: exported.view() {
+        if analysis_import_brings(workspace, file, dependency, found) analysis_push_unique(symbols, found);
+    }
+}
+
 analysis_collect_exports :: (
     workspace: *const Workspace,
     file: ssize,
@@ -2159,10 +2310,18 @@ analysis_collect_exports :: (
         }
         for i: 0..syntax.imports.count {
             dependency := syntax.imports[i];
-            if dependency.symbol >= 0 ||
+            if !analysis_import_plain(dependency) ||
                 (!dependency.exported && !(dependency.load && dependency.embedded)) continue;
+            // An `#export` passes names on as `analysis_exported` describes.
+            if dependency.exported && (!dependency.is_public ||
+                (dependency.is_unit && (public_only || current != file))) continue;
             target := analysis_import_target(workspace, current, i);
             if target < 0 continue;
+            if dependency.names >= 0 {
+                if depth < ANALYSIS_EXPORT_LISTS
+                    analysis_collect_listed(workspace, current, dependency, target, symbols, depth + 1);
+                continue;
+            }
             seen := false;
             for existing: pending.view() if existing == target seen = true;
             if !seen pending.push(target);
@@ -2238,11 +2397,12 @@ analysis_visible_symbols :: (
     }
     for i: 0..syntax.imports.count {
         dependency := syntax.imports[i];
-        if dependency.symbol >= 0 || (dependency.embedded && !dependency.load) continue;
-        analysis_collect_exports(
+        if !analysis_import_plain(dependency) || (dependency.embedded && !dependency.load) continue;
+        analysis_collect_listed(
             workspace,
+            file,
+            dependency,
             analysis_import_target(workspace, file, i),
-            true,
             &result,
             0
         );
@@ -2251,7 +2411,7 @@ analysis_visible_symbols :: (
         if other != file && analysis_same_unit(workspace, file, other)
             analysis_collect_exports(workspace, other, false, &result, 0);
     }
-    if workspace.prelude >= 0 && file != workspace.prelude
+    if analysis_implicit_prelude(workspace, file)
         analysis_collect_exports(workspace, workspace.prelude, true, &result, 0);
     return result;
 }
@@ -2300,7 +2460,16 @@ analysis_members :: (workspace: *Workspace, type_id: Type_Id) -> [..]Symbol_Id {
     value := analysis_type_view(workspace, type_id);
     if value.kind == .Pointer return analysis_members(workspace, value.element);
     if value.kind == .Module {
-        analysis_collect_exports(workspace, value.symbol.file, true, &result, 0);
+        through := value.seen_through;
+        if through.file >= 0 analysis_collect_listed(
+            workspace,
+            through.file,
+            workspace.files[through.file].syntax.imports[through.symbol],
+            value.symbol.file,
+            &result,
+            0
+        );
+        else analysis_collect_exports(workspace, value.symbol.file, true, &result, 0);
         return result;
     }
     if !analysis_valid(workspace, value.symbol) return result;

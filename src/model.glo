@@ -1,8 +1,9 @@
 //! Shared syntax and semantic identities. Source strings borrow their source file.
-#export "language.glo";
 #import "language.glo";
 
 #enable(public);
+
+#export "language.glo";
 
 // Avoid the reflection enum's Struct/Union spellings in derive expansion.
 Syntax_Kind :: enum {
@@ -94,6 +95,18 @@ Syntax_Import :: struct {
     load: bool;
     exported: bool;
     embedded: bool;
+    // `(#import "kit.glo").Point`: a module named in an expression, which
+    // brings none of its names.
+    expression: bool;
+    // The tokens between the braces of `{ Point, Shapes.Line }`: the names the
+    // import brings or, with `,hide`, those it leaves out.
+    names: ssize = -1;
+    names_end: ssize = -1;
+    hiding: bool;
+    // The region the directive stands in, recorded as for a declaration: an
+    // `#export` passes its module's names on to that region's audience alone.
+    is_public: bool;
+    is_unit: bool;
     start: ssize;
     end: ssize;
 }
@@ -135,6 +148,9 @@ Semantic_Type :: struct {
     kind: Type_Kind;
     name: str;
     symbol: Symbol_Id;
+    // The import a module is seen through, as a file and an index into its
+    // imports: the import's list limits the module's names.
+    seen_through: Symbol_Id;
     element: Type_Id = -1;
     matrix_rows: ssize = -1;
     matrix_columns: ssize = -1;
@@ -176,24 +192,24 @@ File_Semantics :: struct {
 }
 
 symbol_index_free :: (index: *Symbol_Index) {
-    index.scope_starts.free();
-    index.in_scope.free();
-    index.body_starts.free();
-    index.in_body.free();
-    index.scoped_keys.free();
-    index.scoped_heads.free();
-    index.scoped_next.free();
-    index.named_keys.free();
-    index.named_heads.free();
-    index.named_next.free();
-    index.typeclasses.free();
+    index.scope_starts.reset();
+    index.in_scope.reset();
+    index.body_starts.reset();
+    index.in_body.reset();
+    index.scoped_keys.reset();
+    index.scoped_heads.reset();
+    index.scoped_next.reset();
+    index.named_keys.reset();
+    index.named_heads.reset();
+    index.named_next.reset();
+    index.typeclasses.reset();
 }
 
 file_semantics_free :: (semantics: *File_Semantics) {
-    semantics.bindings.free();
-    semantics.symbol_types.free();
-    semantics.node_types.free();
-    semantics.diagnostics.free();
+    semantics.bindings.reset();
+    semantics.symbol_types.reset();
+    semantics.node_types.reset();
+    semantics.diagnostics.reset();
     symbol_index_free(&semantics.index);
 }
 

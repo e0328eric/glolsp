@@ -231,7 +231,7 @@ class SemanticLspTests(unittest.TestCase):
             "\n"
             "secret :: 1;\n"
         ))
-        self.write("module.glo", '#export "types.glo";\n')
+        self.write("module.glo", '#enable(public);\n#export "types.glo";\n')
         caller = self.write("main.glo", (
             'Shapes :: #import "module.glo";\n'
             "main :: () { item := Shapes.create(); item.x; Shapes.secret; }\n"
@@ -249,6 +249,101 @@ class SemanticLspTests(unittest.TestCase):
         module_labels = self.completion_names(caller, "Shapes.")
         self.assertTrue({"Point", "create"}.issubset(module_labels))
         self.assertNotIn("secret", module_labels)
+
+    def test_export_passes_names_on_to_the_audience_of_its_region(self):
+        dependency = self.write("modules/Shapes.glo", (
+            "#enable(public);\n"
+            "\n"
+            "Point :: struct { x: ssize; }\n"
+            "make_point :: (x: ssize) -> Point { return .{ .x = x }; }\n"
+        ))
+        facades = {name: self.write(f"modules/{name}.glo", source) for name, source in {
+            "Public_Facade": '#enable(public);\n\n#export "Shapes";\n',
+            "Audience_Facade": '#enable(public, to("Friend.glo"));\n\n#export "Shapes";\n',
+            # The head of a file is a private region too.
+            "Head_Facade": (
+                '#export "Shapes";\n'
+                "\n"
+                "#enable(public);\n"
+                "\n"
+                "head_point :: () -> ssize { return make_point(1).x; }\n"
+            ),
+            "Private_Facade": (
+                "#enable(public);\n"
+                "\n"
+                "private_point :: () -> ssize { return make_point(2).x; }\n"
+                "\n"
+                "#disable(public);\n"
+                "\n"
+                '#export "Shapes";\n'
+            ),
+        }.items()}
+        friend = self.write("modules/Friend.glo", (
+            '#import "Audience_Facade";\n'
+            "\n"
+            "#enable(public);\n"
+            "\n"
+            "friend_point :: () -> ssize { return make_point(3).x; }\n"
+        ))
+        callers = {name: self.write(f"{name.lower()}_caller.glo", (
+            f'#import "{name}";\n'
+            "main :: () { point := make_point(4); point.x; }\n"
+        )) for name in ("Public_Facade", "Head_Facade", "Private_Facade")}
+        self.initialize(importPaths=[str(self.root / "modules")])
+        expected = [{
+            "uri": dependency, "range": source_range(self.documents[dependency], "make_point"),
+        }]
+        # The audience of a to(...) region sees the names, and an #export in a
+        # private region still imports them into its own file.
+        for uri in (friend, facades["Head_Facade"], facades["Private_Facade"]):
+            self.open(uri)
+            self.assertEqual(self.at("textDocument/definition", uri, "make_point"), expected)
+        for name, caller in callers.items():
+            with self.subTest(facade=name):
+                self.open(caller)
+                passed = name == "Public_Facade"
+                self.assertEqual(self.at("textDocument/definition", caller, "make_point"),
+                                 expected if passed else [])
+                labels = self.completion_names(caller, "make_point", offset=0)
+                self.assertEqual("make_point" in labels, passed)
+                diagnostics = self.client.request("textDocument/diagnostic", {
+                    "textDocument": {"uri": caller},
+                })["items"]
+                if passed:
+                    self.assertEqual(diagnostics, [])
+                    continue
+                refused = [item for item in diagnostics if item["message"].startswith(
+                    "#export in a private region exports nothing; write #import")]
+                self.assertEqual(len(refused), 1)
+                self.assertEqual(refused[0]["relatedInformation"][0]["location"]["uri"],
+                                 facades[name])
+
+    def test_unit_region_export_passes_names_on_within_its_unit(self):
+        dependency = self.write("modules/Shapes.glo", (
+            "#enable(public);\n"
+            "\n"
+            "make_point :: (x: ssize) -> ssize { return x; }\n"
+        ))
+        # The standard library is one ownership unit.
+        self.write("std/Facade.glo", '#enable(public, unit);\n\n#export "Shapes";\n')
+        member = self.write("std/Member.glo", (
+            '#import "Facade";\n'
+            "\n"
+            "#enable(public);\n"
+            "\n"
+            "member_point :: () -> ssize { return make_point(1); }\n"
+        ))
+        caller = self.write("main.glo", '#import "Facade";\nmain :: () { make_point(2); }\n')
+        self.initialize(stdPath=str(self.root / "std"),
+                        importPaths=[str(self.root / "modules")])
+        self.open(member)
+        self.assertEqual(self.at("textDocument/definition", member, "make_point"), [{
+            "uri": dependency, "range": source_range(self.documents[dependency], "make_point"),
+        }])
+        self.assertIn("make_point", self.completion_names(member, "make_point", offset=0))
+        self.open(caller)
+        self.assertEqual(self.at("textDocument/definition", caller, "make_point"), [])
+        self.assertNotIn("make_point", self.completion_names(caller, "make_point", offset=0))
 
     def test_return_generic_alias_and_nested_member_inference(self):
         uri = self.write("main.glo", (
@@ -738,6 +833,9 @@ class SemanticLspTests(unittest.TestCase):
         cases = (
             ('#import "Si";\n', "Si", "Single", 2),
             ('Alias :: #import "Single";\n', "Single", "Single", 2),
+            ('x :: (#import "Si").value;\n', "Si", "Single", 2),
+            ('x :: (#import "Si', "Si", "Single", 2),
+            ('#import,hide "Si" { value };\n', "Si", "Single", 2),
             ('#import,only (thing) /* path */ "Si";\n', "Si", "Single", 2),
             ('#import "Nested/Ch";\n', "Nested/Ch", "Nested/Child", 9),
             ('#import "Nested/";\n', "Nested/", "Nested/Child", 7),
@@ -893,6 +991,119 @@ class SemanticLspTests(unittest.TestCase):
                     self.client.diagnostics(caller, version)
                 self.assertEqual(self.completion_names(caller, "Si"), set())
 
+    def test_import_expressions_complete_and_navigate(self):
+        kit = self.write("kit.glo", (
+            "#enable(public);\n"
+            "\n"
+            "Point :: struct { x: s64; }\n"
+            "make :: (x: s64) -> Point { return .{ x }; }\n"
+            "\n"
+            "#disable(public);\n"
+            "\n"
+            "secret :: 1;\n"
+        ))
+        caller = self.write("main.glo", (
+            'Spot :: (#import "kit.glo").Point;\n'
+            'Kit :: #import "kit.glo";\n'
+            'build :: Kit.make;\n'
+            'main :: () {\n'
+            '    spot: Spot = (#import "kit.glo").make(1);\n'
+            '    spot.x = build(2).x;\n'
+            '    chosen := ifx spot.x > 1 (#import "kit.glo").make(3) else spot;\n'
+            '    chosen.x += 1;\n'
+            '}\n'
+        ))
+        self.initialize(scanWorkspace=False)
+        self.open(caller)
+        self.assertEqual(self.client.request("textDocument/diagnostic", {
+            "textDocument": {"uri": caller},
+        })["items"], [])
+        self.assertEqual(self.completion_names(caller, '(#import "kit.glo").', offset=20),
+                         {"Point", "make"})
+        source = self.documents[kit]
+        for needle, offset, name in ((").Point", 2, "Point"), (").make(1)", 2, "make"),
+                                     (").make(3)", 2, "make"), ("Kit.make", 4, "make"),
+                                     ("chosen.x", 7, "x: s64")):
+            with self.subTest(needle=needle):
+                target = source_range(source, name)
+                if name == "x: s64":
+                    target = source_range(source, "x")
+                self.assertEqual(self.at("textDocument/definition", caller, needle, offset=offset),
+                                 [{"uri": kit, "range": target}])
+        # Neither names of the module nor a name for it come with the import.
+        labels = self.completion_names(caller, "    spot", offset=4)
+        self.assertTrue({"Spot", "Kit", "build"} <= labels)
+        self.assertTrue({"Point", "make", "secret"}.isdisjoint(labels), labels)
+        self.assertFalse(any("$" in label for label in labels), labels)
+        links = self.client.request("textDocument/documentLink", {"textDocument": {"uri": caller}})
+        self.assertEqual([link["target"] for link in links], [kit] * 4)
+
+    def test_a_branch_not_chosen_needs_no_module(self):
+        self.write("here.glo", "#enable(public);\nvalue :: 1;\n")
+        caller = self.write("main.glo", (
+            'READY :: true;\n'
+            'main :: () {\n'
+            '    if READY {\n'
+            '        n := (#import "here.glo").value;\n'
+            '    } else {\n'
+            '        n := (#import "missing.glo").value;\n'
+            '    }\n'
+            '}\n'
+        ))
+        self.initialize(scanWorkspace=False)
+        self.open(caller)
+        self.assertEqual(self.client.request("textDocument/diagnostic", {
+            "textDocument": {"uri": caller},
+        })["items"], [])
+
+    def test_hidden_names_are_left_out(self):
+        forum = self.write("forum.glo", (
+            "#enable(public);\n"
+            "\n"
+            "Thread :: struct { title: str; }\n"
+            "Post :: struct { text: str; }\n"
+        ))
+        caller = self.write("main.glo", (
+            '#import,hide "forum.glo" { Thread };\n'
+            'Forum :: #import,hide "forum.glo" { Post };\n'
+            'main :: () {\n'
+            '    post: Post;\n'
+            '    thread: Forum.Thread;\n'
+            '}\n'
+        ))
+        self.initialize(scanWorkspace=False)
+        self.open(caller)
+        self.assertEqual(self.client.request("textDocument/diagnostic", {
+            "textDocument": {"uri": caller},
+        })["items"], [])
+        labels = self.completion_names(caller, "    post", offset=4)
+        self.assertIn("Post", labels)
+        self.assertNotIn("Thread", labels)
+        self.assertEqual(self.completion_names(caller, "Forum."), {"Thread"})
+        listed = [{"uri": forum, "range": source_range(self.documents[forum], "Thread")}]
+        self.assertEqual(self.at("textDocument/definition", caller, "{ Thread", offset=2), listed)
+        source = self.documents[caller].replace("post: Post;", "post: Thread;")
+        self.documents[caller] = source
+        self.client.change(caller, [{"text": source}], version=2)
+        self.client.diagnostics(caller, 2)
+        diagnostics = self.client.request("textDocument/diagnostic", {
+            "textDocument": {"uri": caller},
+        })["items"]
+        self.assertEqual(len(diagnostics), 1, diagnostics)
+        self.assertIn("Thread", diagnostics[0]["message"])
+        self.assertEqual(self.at("textDocument/definition", caller, "post: Thread", offset=6), [])
+
+    def test_rename_reaches_import_lists_and_expressions(self):
+        kit = self.write("kit.glo", "#enable(public);\n\nPoint :: struct { x: s64; }\n")
+        listed = self.write("listed.glo", '#import "kit.glo" { Point };\np: Point;\n')
+        hidden = self.write("hidden.glo", '#import,hide "kit.glo" { Point };\nPoint :: 1;\n')
+        named = self.write("named.glo", 'Spot :: (#import "kit.glo").Point;\n')
+        self.initialize()
+        self.open(kit)
+        changes = self.at("textDocument/rename", kit, "Point", newName="Place")["changes"]
+        self.assertEqual({uri: len(edits) for uri, edits in changes.items()},
+                         {kit: 1, listed: 2, hidden: 1, named: 1})
+
     def test_implicit_prelude_names_resolve_without_an_import(self):
         caller = self.write("main.glo", "main :: () { exit(0); }\n")
         self.initialize()
@@ -919,7 +1130,7 @@ class SemanticLspTests(unittest.TestCase):
             "\n"
             "Record :: struct { field: ssize; }\n"
         ))
-        self.write("modules/Facade/module.glo", '#export "../Errors.glo";\n')
+        self.write("modules/Facade/module.glo", '#enable(public);\n#export "../Errors.glo";\n')
         caller = self.write("main.glo", (
             '#import "Facade";\n'
             'Errors :: #import "Errors";\n'

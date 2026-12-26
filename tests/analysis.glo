@@ -430,7 +430,124 @@ check_symbol_index :: () {
     }
 }
 
+offers :: (workspace: *const Workspace, symbols: []const Symbol_Id, name: str) -> bool {
+    for id: symbols if workspace.files[id.file].syntax.symbols[id.symbol].name == name return true;
+    return false;
+}
+
+// Modules named in expressions, lists of names, and new names of declarations.
+check_import_forms :: () {
+    workspace: Workspace;
+    defer workspace_destroy(&workspace);
+    kit_source := #string
+        \\#enable(public);
+        \\
+        \\Point :: struct { x: s64; }
+        \\make :: (x: s64) -> Point { return .{ x }; }
+        \\each :: (items: []s64, body: Code) #expand {}
+        \\Area :: typeclass (T: type) { area :: (*#self) -> s64; }
+        \\
+        \\#disable(public);
+        \\
+        \\secret :: 1;
+    ;
+    kit := workspace_open(&workspace, "file:///tmp/glolsp-analysis/kit.glo", kit_source, 1);
+    // Passes on every name of the kit but `make`.
+    shelf_source := #string
+        \\#enable(public);
+        \\#export,hide "kit.glo" { make };
+        \\shelf :: 1;
+    ;
+    _ := workspace_open(&workspace, "file:///tmp/glolsp-analysis/shelf.glo", shelf_source, 1);
+
+    source := #string
+        \\Spot :: (#import "kit.glo").Point;
+        \\Kit :: #import,hide "kit.glo" { Area };
+        \\build :: Kit.make;
+        \\main :: () {
+        \\    spot: Spot = (#import "kit.glo").make(1);
+        \\    spot.x;
+        \\    built := build(2);
+        \\    built.x;
+        \\    held := ifx true (#import "kit.glo").make(3) else Kit.make(4);
+        \\    held.x;
+        \\    for :(#import "kit.glo").each n: items {}
+        \\    Module :: Kit;
+        \\    Module.make(5);
+        \\    make(6);
+        \\    Kit.area(7);
+        \\}
+    ;
+    file := workspace_open(&workspace, "file:///tmp/glolsp-analysis/import_forms.glo", source, 1);
+    analyze_workspace(&workspace);
+    point := symbol_named(&workspace, kit, "Point");
+    field := symbol_named(&workspace, kit, "x");
+    make := symbol_named(&workspace, kit, "make");
+    each := symbol_named(&workspace, kit, "each");
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, file, find_text(source, ").Point") + 2), point);
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, file, find_text(source, ").make(1)") + 2), make);
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, file, find_text(source, ").make(3)") + 2), make);
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, file, find_text(source, "Kit.make(4)") + 4), make);
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, file, find_text(source, "Module.make") + 7), make);
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, file, find_text(source, ").each") + 2), each);
+    for access: .["spot.x", "built.x", "held.x"] {
+        at := find_text(source, access) + access.count - 1;
+        #assert analysis_same_symbol(analysis_symbol_at(&workspace, file, at), field);
+    }
+    // An import in an expression brings no names, and a hidden one is not there.
+    #assert analysis_symbol_at(&workspace, file, find_text(source, "make(6)")).symbol < 0;
+    #assert analysis_symbol_at(&workspace, file, find_text(source, "Kit.area") + 4).symbol < 0;
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, file, find_text(source, "Area }")),
+        symbol_named(&workspace, kit, "Area"));
+    visible := analysis_visible_symbols(&workspace, file, find_text(source, "make(6)"));
+    #assert offers(&workspace, visible.view(), "Spot") && offers(&workspace, visible.view(), "Module");
+    #assert !offers(&workspace, visible.view(), "make") && !offers(&workspace, visible.view(), "Point");
+    visible.free();
+    members := analysis_members_at(&workspace, file, find_text(source, ").make(1)") + 2);
+    #assert members.count == 5 && offers(&workspace, members.view(), "area");
+    members.free();
+    members = analysis_members_at(&workspace, file, find_text(source, "Kit.make(4)") + 4);
+    #assert members.count == 3 && !offers(&workspace, members.view(), "area");
+    members.free();
+
+    listed_source := #string
+        \\#import "kit.glo" { Point, Area };
+        \\main :: () {
+        \\    p: Point;
+        \\    p.area();
+        \\    area(p);
+        \\    make(1);
+        \\}
+    ;
+    listed := workspace_open(&workspace, "file:///tmp/glolsp-analysis/listed.glo", listed_source, 1);
+    hidden_source := #string
+        \\#import,hide "shelf.glo" { Point };
+        \\main :: () {
+        \\    p: Point;
+        \\    area(p);
+        \\    make(1);
+        \\    shelf;
+        \\}
+    ;
+    hidden := workspace_open(&workspace, "file:///tmp/glolsp-analysis/hidden.glo", hidden_source, 1);
+    analyze_workspace(&workspace);
+    area := symbol_named(&workspace, kit, "area");
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, listed, find_text(listed_source, "Point, Area")), point);
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, listed, find_text(listed_source, "p: Point") + 3), point);
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, listed, find_text(listed_source, "area(p)")), area);
+    #assert analysis_symbol_at(&workspace, listed, find_text(listed_source, "make(1)")).symbol < 0;
+    #assert analysis_symbol_at(&workspace, hidden, find_text(hidden_source, "p: Point") + 3).symbol < 0;
+    #assert analysis_same_symbol(analysis_symbol_at(&workspace, hidden, find_text(hidden_source, "area(p)")), area);
+    #assert analysis_symbol_at(&workspace, hidden, find_text(hidden_source, "make(1)")).symbol < 0;
+    #assert analysis_symbol_at(&workspace, hidden, find_text(hidden_source, "shelf;\n}")).symbol >= 0;
+    visible = analysis_visible_symbols(&workspace, hidden, find_text(hidden_source, "make(1)"));
+    #assert offers(&workspace, visible.view(), "each") && offers(&workspace, visible.view(), "shelf");
+    #assert !offers(&workspace, visible.view(), "make") && !offers(&workspace, visible.view(), "Point");
+    visible.free();
+}
+
 main :: () {
+    check_import_forms();
     check_current_declarations();
     check_symbol_index();
     check_deep_chains();
@@ -556,6 +673,7 @@ main :: () {
     ;
     dep := workspace_open(&workspace, "file:///tmp/glolsp-analysis/dep.glo", dependency, 1);
     module := #string
+        \\#enable(public);
         \\#export "dep.glo";
     ;
     _ := workspace_open(&workspace, "file:///tmp/glolsp-analysis/module.glo", module, 1);

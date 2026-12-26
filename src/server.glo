@@ -288,7 +288,7 @@ server_did_change :: (server: *Server, output: *File, params: ?*Json) {
 
 server_initialize_workspace :: (server: *Server, params: ?*Json) {
     options := json_field(params, "initializationOptions");
-    step_limit := json_integer(json_field(options, "comptimeStepLimit"), 16777216);
+    step_limit := json_integer(json_field(options, "comptimeStepLimit"), 2097152);
     if step_limit >= 0 server.workspace.compiler_step_limit = cast(u64) step_limit;
     if json_is_text(json_field(options, "stdPath"))
         workspace_override_std_path(&server.workspace, json_text(json_field(options, "stdPath")));
