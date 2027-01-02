@@ -76,16 +76,15 @@ class ConfigurationLsp(unittest.TestCase):
     def test_selected_compiler_sdk_supplies_bindgen_headers_and_libraries(self):
         compiler, standard = self.make_installation()
         self.config.write_text(f"compiler_path = {json.dumps(str(compiler))}\n")
-        cpu = {"x86_64": "x86_64", "aarch64": "aarch64"}.get(os.uname().machine)
-        if cpu is None:
-            self.skipTest("unsupported fixture target")
-        target = standard.parent / f"lib/{cpu}-linux-gnu"
-        include = target / "include"
+        # The server checks for this machine, whose *-linux-gnu headers are the
+        # system's, not the SDK's. Bindgen reads the header for a target whose
+        # headers an SDK holds; libraries are also looked for in the SDK's lib.
+        libraries = standard.parent / "lib"
+        include = libraries / "x86_64-windows-gnu/include"
         include.mkdir(parents=True)
         sdk_header = include / "glolsp_sdk_fixture.h"
         sdk_header.write_text("#define SDK_VALUE 42\n")
-        marker = target / "lib/libglolsp_sdk_fixture.a"
-        marker.parent.mkdir()
+        marker = libraries / "libglolsp_sdk_fixture.a"
         marker.write_bytes(b"!<arch>\n")
         header = self.project / "fixture.h"
         header.write_text("#include <glolsp_sdk_fixture.h>\n"
@@ -97,7 +96,8 @@ class ConfigurationLsp(unittest.TestCase):
         source = f'''#import "Bindgen"; #import "Compiler"; #import "Io";
 #comptime {{ #assert find_library("libglolsp_sdk_fixture.a") == {json.dumps(str(marker))}; }}
 bindings :: #comptime -> str {{
-    if generate_source({json.dumps(str(header))}, "c") == {{
+    if generate_source({json.dumps(str(header))}, "c",
+        .compiler_args = .["--target=x86_64-windows-gnu"]) == {{
     case .Ok(text); return text;
     case .Err(failure); print("{{}}", failure.message);
     }}
@@ -116,7 +116,7 @@ answer :: () -> s32 {{ record: Native_Record; return record.values_41; }}
         self.assertIn("glolsp_sdk_fixture.h", errors[0]["message"])
         self.assertIn("Compile-time stdout:", errors[0]["message"])
         # Within `bindings` or its `#insert`, not at the imports or the assertion.
-        self.assertIn(errors[0]["range"]["start"]["line"], range(2, 11))
+        self.assertIn(errors[0]["range"]["start"]["line"], range(2, 12))
         # An unsaved edit must still report real errors after Bindgen.
         sdk_header.write_text("#define SDK_VALUE 42\n")
         client.change(uri, [{"text": source + '\nmissing::()->s32{return absent;}'}], 3)
