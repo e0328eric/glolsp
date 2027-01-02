@@ -286,10 +286,27 @@ server_did_change :: (server: *Server, output: *File, params: ?*Json) {
     }
 }
 
+// The option can only turn the access off. Some editors read it from a file in
+// the project, which must not undo the user's config.toml.
+server_set_host_access :: (server: *Server, option: ?*Json) {
+    if #pattern ?value = option {
+        if #partial value.* == {
+        case .unit;
+            return;
+        case .boolean(allowed);
+            if !allowed server.workspace.compiler_host_access = false;
+            return;
+        }
+        server.workspace.compiler_host_access = false;
+        rpc_report("comptimeHostAccess must be true or false; it is off until then");
+    }
+}
+
 server_initialize_workspace :: (server: *Server, params: ?*Json) {
     options := json_field(params, "initializationOptions");
     step_limit := json_integer(json_field(options, "comptimeStepLimit"), 2097152);
     if step_limit >= 0 server.workspace.compiler_step_limit = cast(u64) step_limit;
+    server_set_host_access(server, json_field(options, "comptimeHostAccess"));
     if json_is_text(json_field(options, "stdPath"))
         workspace_override_std_path(&server.workspace, json_text(json_field(options, "stdPath")));
     // Index open files and imports immediately. Scanning an entire checkout is

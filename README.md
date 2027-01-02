@@ -177,7 +177,8 @@ relative paths are based on the configuration file's directory. Restart the LSP
 client after changing the file. Analysis continues to use the linked-in
 `libglosso`; the configured compiler executable is not launched. Keep the
 frontend and selected standard library from matching Glosso builds.
-Malformed configuration is reported on stderr and falls back to the default.
+Malformed configuration is reported on stderr and falls back to the default,
+except that [compile-time host access](#compile-time-host-access) is then off.
 
 Use these `initializationOptions`:
 
@@ -188,7 +189,8 @@ Use these `initializationOptions`:
     "scanWorkspace": false,
     "maxFiles": 4096,
     "rootsAsModulePaths": false,
-    "comptimeStepLimit": 2097152
+    "comptimeStepLimit": 2097152,
+    "comptimeHostAccess": true
 }
 ```
 
@@ -231,8 +233,8 @@ or ones with a non-UTF-8 `charset`, are skipped with a note on stderr and a
 stderr. Failed analysis includes
 captured stdout and stderr in its first diagnostic, limited to 16 KiB per stream.
 Bindgen and library lookup use the SDK beside the selected standard library.
-Compilation has the same host I/O/FFI semantics as the compiler; it is not a
-sandbox, and native calls are not interrupted by the iteration budget.
+By default compilation has the same host I/O/FFI semantics as the compiler, and
+native calls are not interrupted by the iteration budget.
 Nested builds, such as `compile_file` in a build script's `#comptime`, need the
 code-generation driver and are not run: compile-time evaluation stops at the
 call, and libglosso's refusal is not reported as a diagnostic. libglosso's C
@@ -241,6 +243,36 @@ compiler has no code generator either, so compile-time native C builds
 editor although `glosso compile` runs them. That failure is reported as
 information that says so, not as an error, and diagnostics after it may be
 missing.
+
+### Compile-time host access
+
+Checking a file runs its compile-time code, as `glosso compile` does, so opening
+a file in the editor can run shell commands and write files that the file or one
+of its imports names. To read code that you do not trust, turn this off in
+`config.toml`:
+
+```toml
+comptime_host_access = false
+```
+
+or with the initialization option `"comptimeHostAccess": false`. Either one turns
+it off, and neither turns it on again where the other is `false`: some editors
+take initialization options from a file in the project. `glofmt.toml` has no such
+key. Both default to `true`, and a value that is not a boolean counts as `false`.
+Restart the LSP client after changing it.
+
+With the access off, compile-time code can still print, read the clock and
+random numbers, and generate source. Files, processes, the environment, the
+network, C functions and build services are refused, as with
+`glosso compile --no-comptime-host-access`. A refusal is reported as information
+at the code that asked for it, not as an error, since `glosso compile` runs it.
+What needed the result is then missing: declarations that `Bindgen` generates
+from a header are unknown, which is an error where they are used. `Gui`, `Lua`
+and `Glosso` build C or look for a library where they are imported, so a file
+that imports one has such a report on its first line; the rest of the file is
+still checked.
+
+### Checking in the background
 
 Analysis uses the compiler's program roots: project functions are checked even
 when unused, and imported standard-library bodies are checked on demand.

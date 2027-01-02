@@ -28,6 +28,7 @@ Compiler_Input :: struct {
     path: String;
     std_path: String;
     step_limit: u64;
+    host_access: bool;
     module_paths: [..]String;
     sources: [..]Compiler_Source;
 }
@@ -346,6 +347,7 @@ compiler_input :: (workspace: *const Workspace, index: ssize) -> Compiler_Input 
         .path = workspace.files[index].path.clone(),
         .std_path = workspace.std_path.clone(),
         .step_limit = workspace.compiler_step_limit,
+        .host_access = workspace.compiler_host_access,
     };
     for path: workspace.import_paths.view() input.module_paths.push(path.clone());
     for path: workspace.project_paths.view() input.module_paths.push(path.clone());
@@ -376,6 +378,14 @@ compiler_run :: (input: *const Compiler_Input) -> Compiler_Result {
     }
     defer glosso_context_destroy(handle);
     _ = glosso_context_set_step_limit(handle, input.step_limit);
+    // Checking runs the file's compile-time code, so without this answer there
+    // is no check.
+    allowed: u32 = 0;
+    if input.host_access allowed = 1;
+    if glosso_context_set_comptime_host_access(handle, allowed) != 0 {
+        completed.error = glosso_text(glosso_last_error()).clone();
+        return completed;
+    }
     for path: input.module_paths.view() _ = glosso_context_add_module_path(
         handle,
         glosso_view(path)
@@ -458,9 +468,19 @@ compiler_driver_only :: (message: str) -> bool {
 compiler_native_build_refused :: (output: str) -> bool {
     return output.contains("has no code generator back end");
 }
+// libglosso's diagnostic for compile-time code that used a file, a process or
+// anything else of this machine while `comptimeHostAccess` is off.
+compiler_host_access_refused :: (message: str) -> bool {
+    return message.contains("which this analysis keeps compile-time code from doing");
+}
 
 #disable(public);
 
+COMPILER_HOST_ACCESS_NOTE :: #string,oneline
+    \\Compile-time code may not use this machine in the editor, because
+    \\`comptimeHostAccess` is off, so this step does not run here; `glosso compile`
+    \\runs it. Diagnostics after it may be missing or follow from it.
+;
 COMPILER_NATIVE_BUILD_NOTE :: #string,oneline
     \\libglosso cannot compile native C code, so this compile-time build step does
     \\not run in the editor; `glosso compile` runs it. Diagnostics after it may be
@@ -510,12 +530,15 @@ compiler_write_diagnostics :: (out: *String_Builder, workspace: *Workspace, inde
             native_build := written == 0 &&
                 compiler_native_build_refused(file.compiler_output) &&
                 (json_is_integer(json_field(item, "exit_status")) || foreign_file);
-            if native_build severity = 3;
+            // Nor is a step that the user's own setting keeps from running.
+            host_access := compiler_host_access_refused(message);
+            if native_build || host_access severity = 3;
             write_json_integer(out, severity);
             out.write_string(",\"message\":");
             if written == 0 && file.compiler_output.count > 0
                 message = tprint("{}{}", message, file.compiler_output);
-            if native_build message = tprint("{}\n\n{}", COMPILER_NATIVE_BUILD_NOTE, message);
+            if host_access       message = tprint("{}\n\n{}", COMPILER_HOST_ACCESS_NOTE, message);
+            else if native_build message = tprint("{}\n\n{}", COMPILER_NATIVE_BUILD_NOTE, message);
             write_json_string(out, message);
             out.write_string(",\"relatedInformation\":[");
             related: ssize = 0;

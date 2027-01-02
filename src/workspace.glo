@@ -123,6 +123,10 @@ Workspace :: struct {
     compiler_applies: ssize;
     source_limit: ssize = 16 * 1024 * 1024;
     compiler_step_limit: u64 = 2097152;
+    // Whether the compile-time code of a checked file may reach this machine.
+    // config.toml's `comptime_host_access` and the `comptimeHostAccess` option
+    // can each turn it off. A project's glofmt.toml has no say in it.
+    compiler_host_access: bool = true;
     import_depth: ssize;
     revision: ssize;
     generation: ssize;
@@ -348,7 +352,9 @@ workspace_environment :: (name: str) -> str {
 
 workspace_init :: (workspace: *Workspace) {
     workspace_replace_string(&workspace.std_override, workspace_environment("GLOSSO_STD"));
-    standard := config_std_path();
+    user := config_user();
+    workspace.compiler_host_access = user.comptime_host_access;
+    standard := user.std_path;
     if standard.count == 0 standard = config_default_std_path();
     workspace_replace_string(&workspace.std_default, standard);
     workspace_select_std_path(workspace);

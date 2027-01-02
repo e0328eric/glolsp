@@ -21,13 +21,13 @@ class CompilerLsp(unittest.TestCase):
         self.root = Path(temporary.name)
         self.start_client()
 
-    def start_client(self, step_limit=20000, capabilities=None, environment=None):
+    def start_client(self, step_limit=20000, capabilities=None, environment=None, **options):
         self.client = LspClient(environment=environment)
         self.addCleanup(self.client.stop)
         self.client.request("initialize", {
             "processId": None, "rootUri": self.root.as_uri(),
             "capabilities": capabilities or {},
-            "initializationOptions": {"scanWorkspace": False, "comptimeStepLimit": step_limit},
+            "initializationOptions": {"scanWorkspace": False, "comptimeStepLimit": step_limit, **options},
         })
         self.client.notify("initialized", {})
 
@@ -156,6 +156,54 @@ class CompilerLsp(unittest.TestCase):
         self.assertEqual([error["severity"] for error in errors], [3], errors)
         related = errors[0]["relatedInformation"][0]["location"]
         self.assertEqual(related["uri"], module.as_uri())
+
+    def assert_host_access_refused(self, error):
+        self.assertEqual(error["severity"], 3, error)
+        self.assertTrue(error["message"].startswith("Compile-time code may not use this machine"), error)
+        self.assertIn("`comptimeHostAccess` is off", error["message"])
+        self.assertIn("reaches the build machine", error["message"])
+
+    def test_comptime_host_access_can_be_withheld(self):
+        marker = self.root / "written by compile-time code"
+        source = ('#import "Process/Command";\n'
+                  f'#comptime {{ _ := run_command({json.dumps(sys.executable)}, "-c", '
+                  f'{json.dumps(f"open({str(marker)!r}, 'w').close()")}); }}\n'
+                  'answer::()->s32 { return 42; }\n')
+        # Without the option, opening the file runs its command.
+        _, errors = self.open("allowed.glo", source)
+        self.assertEqual(errors, [])
+        self.assertTrue(marker.exists())
+        marker.unlink()
+
+        self.client.stop()
+        self.start_client(comptimeHostAccess=False)
+        uri, errors = self.open("withheld.glo", source)
+        self.assertFalse(marker.exists())
+        self.assertEqual(len(errors), 1, errors)
+        self.assert_host_access_refused(errors[0])
+        self.assertEqual(self.pull(uri), errors)
+        # The file stays usable, and the refusal goes with the code.
+        self.assertIn("answer", self.labels(uri, source, "answer", offset=3))
+        self.client.change(uri, [{"text": "answer::()->s32 { return absent; }"}])
+        errors = self.client.diagnostics(uri, 2)
+        self.assertEqual([error["severity"] for error in errors], [1], errors)
+
+        # An imported module is refused too, and its location is related.
+        module = self.root / "module.glo"
+        module.write_text(source)
+        uri, errors = self.open("importer.glo", '#import "./module.glo";\n')
+        self.assertFalse(marker.exists())
+        self.assertEqual(len(errors), 1, errors)
+        self.assert_host_access_refused(errors[0])
+        related = errors[0]["relatedInformation"][0]["location"]
+        self.assertEqual(related["uri"], module.as_uri())
+
+        # Printing and generating source reach nothing.
+        _, errors = self.open("pure.glo", '#import "Io"; #comptime { print("hello\\n"); }\n'
+                              '#insert "made::()->s32 { return 42; }";\n'
+                              'use::()->s32 { return made(); }\n')
+        self.assertEqual(errors, [])
+        self.assertEqual(self.client.errors, [])
 
     def test_imported_comptime_exit_retains_related_location(self):
         module = '// dependency\n#import "Io";\n#comptime { print("dependency failed\\n"); exit(3); }'

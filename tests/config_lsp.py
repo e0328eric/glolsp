@@ -161,6 +161,44 @@ answer :: () -> s32 {{ record: Native_Record; return record.values_41; }}
                 self.assertIn(str(self.config), "".join(client.errors))
                 self.assertIn("glolsp:", "".join(client.errors))
 
+    def host_access(self, **options):
+        """Whether compile-time code of a file that is opened can write a file."""
+        marker = self.root / "written by compile-time code"
+        marker.unlink(missing_ok=True)
+        client = self.start(**options)
+        uri = (self.project / "main.glo").as_uri()
+        client.open(uri, '#import "File_System/File";\n'
+                         f'#comptime {{ _ := write_file({json.dumps(str(marker))}, "x"); }}\n'
+                         'main::(){}\n')
+        errors = client.diagnostics(uri, 1)
+        client.stop()
+        self.reported = "".join(client.errors)
+        self.assertEqual([error["severity"] for error in errors], [] if marker.exists() else [3], errors)
+        return marker.exists()
+
+    def test_comptime_host_access_is_off_when_the_user_or_the_client_says_so(self):
+        self.assertTrue(self.host_access())
+        self.assertFalse(self.host_access(comptimeHostAccess=False))
+        self.config.write_text("comptime_host_access = false\n")
+        self.assertFalse(self.host_access())
+        # A project must not be able to let its own code in, and some editors
+        # read initialization options from a file of the project.
+        (self.project / "glofmt.toml").write_text("comptime_host_access = true\n")
+        self.assertFalse(self.host_access(comptimeHostAccess=True))
+        self.config.write_text("comptime_host_access = true\n")
+        self.assertTrue(self.host_access(comptimeHostAccess=None))
+        self.assertFalse(self.host_access(comptimeHostAccess=False))
+        self.assertEqual(self.reported, "")
+
+    def test_unclear_comptime_host_access_is_off(self):
+        self.assertFalse(self.host_access(comptimeHostAccess="false"))
+        self.assertIn("comptimeHostAccess must be true or false", self.reported)
+        for source in ('comptime_host_access = "no"\n', 'comptime_host_access = false\nbroken = "\n'):
+            with self.subTest(source=source):
+                self.config.write_text(source)
+                self.assertFalse(self.host_access())
+                self.assertIn(str(self.config), self.reported)
+
     def test_nonexistent_installation_reports_error_without_silent_fallback(self):
         compiler = self.root / "missing/bin/glosso"
         self.config.write_text(f"compiler_path = {json.dumps(str(compiler))}\n")

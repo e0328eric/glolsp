@@ -2,3 +2,6 @@
 # Linux: $XDG_CONFIG_HOME/glolsp/config.toml or ~/.config/glolsp/config.toml.
 # The compiler installation supplies std; analysis uses the linked-in libglosso.
 compiler_path = "~/.local/glosso/bin/glosso"
+# Checking a file runs its compile-time code, which can run commands and write
+# files. Set this to false to keep that code from reaching this machine.
+# comptime_host_access = false

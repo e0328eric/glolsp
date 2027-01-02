@@ -118,16 +118,49 @@ config_compiler_field :: (field: *Serialization_Value, file: str) -> str {
 
 #enable(public);
 
-/// The std path of the installation `compiler_path` names, or "" when no
-/// usable compiler override exists.
-config_std_path :: () -> str {
+/// Settings from the user's `config.toml`.
+Config_User :: struct {
+    /// The std path of the installation `compiler_path` names, or "" when no
+    /// usable compiler override exists.
+    std_path: str;
+    /// Whether the compile-time code of a checked file may reach this machine.
+    comptime_host_access: bool = true;
+}
+
+#disable(public);
+
+// A value that is not a boolean turns the access off: the user meant to decide
+// it, and the stricter reading runs nothing they wanted kept from running.
+config_host_access_field :: (field: *Serialization_Value, file: str) -> bool {
+    if #partial field.* == {
+    case .boolean(allowed);
+        return allowed;
+    }
+    config_report(file, "comptime_host_access must be true or false; it is off until then");
+    return false;
+}
+
+#enable(public);
+
+/// The user's settings; the defaults when there is no `config.toml`.
+config_user :: () -> Config_User {
+    user: Config_User;
     file := config_file_path();
-    if file.count == 0 return "";
+    if file.count == 0 return user;
     document: Serialization_Document;
-    if !config_read(file, &document) return "";
+    if !config_read(file, &document) {
+        // The unreadable file may hold `comptime_host_access = false`.
+        if exists(file).unwrap_or(true) {
+            user.comptime_host_access = false;
+            config_report(file, "compile-time code cannot reach this machine until this is fixed");
+        }
+        return user;
+    }
     if #pattern ?field = document.root.field_value("compiler_path")
-        return config_compiler_field(field, file);
-    return "";
+        user.std_path = config_compiler_field(field, file);
+    if #pattern ?field = document.root.field_value("comptime_host_access")
+        user.comptime_host_access = config_host_access_field(field, file);
+    return user;
 }
 
 /// The project configuration file the server reads at each workspace root.
