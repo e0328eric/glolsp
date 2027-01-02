@@ -17,18 +17,18 @@
 #enable(public);
 
 Compiler_Source :: struct {
-    path: str;
-    source: str;
+    path: String;
+    source: String;
 }
 // Own every input: the editor can replace buffers while this is checked.
 Compiler_Input :: struct {
     file: ssize;
     epoch: ssize;
     version: ssize;
-    path: str;
-    std_path: str;
+    path: String;
+    std_path: String;
     step_limit: u64;
-    module_paths: [..]str;
+    module_paths: [..]String;
     sources: [..]Compiler_Source;
 }
 // Only owned text crosses back from the compiler thread. Its context and
@@ -37,30 +37,9 @@ Compiler_Result :: struct {
     file: ssize;
     epoch: ssize;
     version: ssize;
-    json: str;
-    error: str;
-    output: str;
-}
-
-Compiler_Input ::: instance Freeable {
-    free :: (input: *#Self_Type) {
-        input.path.free();
-        input.std_path.free();
-        for path: input.module_paths.view() path.free();
-        input.module_paths.free();
-        for source: input.sources.view() {
-            source.path.free();
-            source.source.free();
-        }
-        input.sources.free();
-    }
-}
-Compiler_Result ::: instance Freeable {
-    free :: (completed: *#Self_Type) {
-        completed.json.free();
-        completed.error.free();
-        completed.output.free();
-    }
+    json: String;
+    error: String;
+    output: String;
 }
 
 #disable(public);
@@ -157,9 +136,7 @@ compiler_generated_slot :: (workspace: *Workspace, path: str, apply: ssize) -> s
             file.generated_epoch == workspace.compiler_epoch continue;
         workspace_clear_compiler_facts(file);
         workspace_clear_syntax(file);
-        empty: str;
-        file.source.free();
-        file.source = empty;
+        file.source.reset();
         file.path.free();
         file.path = path.clone();
         file.uri.free();
@@ -441,11 +418,8 @@ compiler_accept :: (workspace: *Workspace, completed: *const Compiler_Result) ->
         workspace.files[index].compiler_document.destroy();
         workspace.files[index].compiler_ready = false;
     }
-    workspace.files[index].compiler_error.free();
-    workspace.files[index].compiler_output.free();
-    empty: str;
-    workspace.files[index].compiler_error = empty;
-    workspace.files[index].compiler_output = empty;
+    workspace.files[index].compiler_error.reset();
+    workspace.files[index].compiler_output.reset();
     if completed.error.count > 0 {
         compiler_error(workspace, index, completed.error);
         return true;

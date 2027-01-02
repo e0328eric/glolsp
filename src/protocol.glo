@@ -17,7 +17,7 @@ MAX_MESSAGE_BYTES :: 64 * 1024 * 1024;
 MAX_SKIPPED_BYTES :: 1024 * 1024 * 1024 * 1024;
 
 Rpc_Frame :: struct {
-    body: str;
+    body: String;
     // 1: body read; 2: a complete message was skipped; 0: input ended
     // between messages; -1: framing failed and the stream is unusable.
     status: s32;

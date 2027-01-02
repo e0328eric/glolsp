@@ -14,16 +14,6 @@ Server_Event :: union {
     input: Rpc_Frame;
     checked: Compiler_Result;
 }
-Server_Event ::: instance Freeable {
-    free :: (event: *#Self_Type) {
-        if event.* == {
-        case .input(frame);
-            frame.body.free();
-        case .checked(completed);
-            completed.free();
-        }
-    }
-}
 
 /// The descriptors that carry LSP frames.
 Server_Stdio :: struct {

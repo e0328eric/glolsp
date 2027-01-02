@@ -36,28 +36,28 @@ Workspace_Path_Completions :: struct {
 }
 
 Compiler_Binding :: struct {
-    name: str;
+    name: String;
     target: Symbol_Id;
 }
 Compiler_Fact :: struct {
     start: ssize;
     end: ssize;
     kind: s32; // 1 binding, 2 expression, 3 call
-    type_name: str;
+    type_name: String;
     type_definition: Symbol_Id;
     definition: Symbol_Id;
     declaration: Symbol_Id; // Syntax declaration before compiler callee selection.
 }
 
 Source_File :: struct {
-    uri: str;
-    path: str;
-    source: str;
+    uri: String;
+    path: String;
+    source: String;
     version: ssize;
     open: bool;
     // Editor URIs that currently have this file open, e.g. through a
     // symlinked directory and its target. `open` is true while any remain.
-    aliases: [..]str;
+    aliases: [..]String;
     active: bool;
     relevant: bool;
     // Discovered files count toward `file_limit`; editor buffers, the
@@ -90,27 +90,27 @@ Source_File :: struct {
     diagnostics_pending: bool;
     compiler_ready: bool;
     compiler_document: Serialization_Document;
-    compiler_error: str;
-    compiler_output: str;
+    compiler_error: String;
+    compiler_output: String;
 }
 
 Workspace :: struct {
     files: [..]Source_File;
-    roots: [..]str;
+    roots: [..]String;
     // The editor's URI for each root. It differs from the resolved root
     // when the folder was opened through a symbolic link.
-    root_uris: [..]str;
-    import_paths: [..]str;
+    root_uris: [..]String;
+    import_paths: [..]String;
     // Module paths from each root's glofmt.toml, searched after `import_paths`.
-    project_paths: [..]str;
+    project_paths: [..]String;
     // The effective standard library. In order of precedence it comes from
     // `std_override` (`stdPath` or GLOSSO_STD), the first root whose
     // glofmt.toml selects one, then `std_default` (config.toml or the
     // default installation).
-    std_path: str;
-    std_override: str;
-    project_std_path: str;
-    std_default: str;
+    std_path: String;
+    std_override: String;
+    project_std_path: String;
+    std_default: String;
     prelude: ssize = -1;
     types: [..]Semantic_Type;
     unit_owners: [..]ssize;
@@ -200,7 +200,7 @@ workspace_normalize_path :: (path: str) -> str {
     mark := temp_mark();
     staged := workspace_resolve_path(path).clone(heap_allocator());
     temp_rewind(mark);
-    defer staged.free(heap_allocator());
+    defer staged.free();
     return staged.clone(context.temp_allocator);
 }
 
@@ -356,7 +356,7 @@ workspace_init :: (workspace: *Workspace) {
 
 #disable(public);
 
-workspace_replace_string :: (field: *str, value: str) {
+workspace_replace_string :: (field: *String, value: str) {
     next := value.clone();
     field.*.free();
     field.* = next;
@@ -402,7 +402,6 @@ workspace_load_projects :: (workspace: *Workspace) -> bool {
     same := paths.count == workspace.project_paths.count;
     for i: 0..paths.count if same && paths[i] != workspace.project_paths[i] same = false;
     if same return false;
-    for path: workspace.project_paths.view() path.free();
     workspace.project_paths.clear();
     for path: paths.view() workspace.project_paths.push(path.clone());
     return true;
@@ -518,9 +517,7 @@ workspace_untitled_path :: (index: ssize) -> str {
 #enable(public);
 
 workspace_clear_compiler_facts :: (file: *Source_File) {
-    for binding: file.compiler_bindings.view() binding.name.free();
     file.compiler_bindings.reset();
-    for fact: file.compiler_facts.view() fact.type_name.free();
     file.compiler_facts.reset();
     file.compiler_binding_keys.reset();
     file.compiler_fact_keys.reset();
@@ -604,17 +601,13 @@ workspace_clear_syntax :: (file: *Source_File) {
 workspace_unload :: (workspace: *Workspace, index: ssize) {
     file := &workspace.files[index];
     workspace_clear_syntax(file);
-    file.source.free();
-    empty: str;
-    file.source = empty;
+    file.source.reset();
     file.active = false;
     // An unloaded file has nothing to diagnose; drop its last snapshot.
     if file.compiler_ready file.compiler_document.destroy();
     file.compiler_ready = false;
-    file.compiler_error.free();
-    file.compiler_error = empty;
-    file.compiler_output.free();
-    file.compiler_output = empty;
+    file.compiler_error.reset();
+    file.compiler_output.reset();
     workspace_clear_aliases(file);
     workspace_touch(workspace, index);
 }
@@ -622,7 +615,6 @@ workspace_unload :: (workspace: *Workspace, index: ssize) {
 #disable(public);
 
 workspace_clear_aliases :: (file: *Source_File) {
-    for alias: file.aliases.view() alias.free();
     file.aliases.reset();
     file.open = false;
 }
@@ -635,32 +627,18 @@ workspace_destroy :: (workspace: *Workspace) {
         workspace_clear_syntax(file);
         workspace_clear_compiler_facts(file);
         if file.compiler_ready file.compiler_document.destroy();
-        file.compiler_error.free();
-        file.compiler_output.free();
-        workspace_clear_aliases(file);
-        file.source.free();
-        file.path.free();
-        file.uri.free();
     }
+    // Releases each file's strings too.
     workspace.files.reset();
     workspace.counted_files = 0;
-    for root: workspace.roots.view() root.free();
     workspace.roots.reset();
-    for uri: workspace.root_uris.view() uri.free();
     workspace.root_uris.reset();
-    for path: workspace.import_paths.view() path.free();
     workspace.import_paths.reset();
-    for path: workspace.project_paths.view() path.free();
     workspace.project_paths.reset();
-    workspace.std_path.free();
-    workspace.std_override.free();
-    workspace.project_std_path.free();
-    workspace.std_default.free();
-    empty: str;
-    workspace.std_path = empty;
-    workspace.std_override = empty;
-    workspace.project_std_path = empty;
-    workspace.std_default = empty;
+    workspace.std_path.reset();
+    workspace.std_override.reset();
+    workspace.project_std_path.reset();
+    workspace.std_default.reset();
     workspace.prelude = -1;
     workspace.types.reset();
     workspace.unit_owners.reset();

@@ -1,5 +1,15 @@
 //! One frontend instance, linked statically into the server executable.
+#import "Glosso/Paths";
+#import "File_System/Path";
 
 #enable(public);
 
-#export "Glosso"(IS_STATIC = true);
+// The module's own default for STATIC_LIBRARY is a `String`, which owns its
+// text and so cannot leave compile-time evaluation. Pass the same path as a view.
+#export "Glosso"(
+    IS_STATIC = true,
+    STATIC_LIBRARY = #comptime glosso_static_library_path(
+        path_dirname(GLOSSO_STANDARD_DIRECTORY),
+        context.temp_allocator
+    ).into_temporary(),
+);

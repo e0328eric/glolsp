@@ -89,8 +89,8 @@ Server :: struct {
 }
 
 Pending_Request :: struct {
-    body: str;
-    id: str;
+    body: String;
+    id: String;
     file: ssize;
     epoch: ssize;
     cancelled: bool;
@@ -220,13 +220,13 @@ server_start_analysis :: (server: *Server, output: *File) {
     if #pattern .Ok = jobs.send(input) {
         server.compiler_busy = true;
     } else {
-        // Holds only a literal, so there is nothing to free.
         failed: Compiler_Result = .{
             .file = index,
             .epoch = epoch,
             .version = version,
-            .error = "Compiler worker is unavailable",
+            .error = "Compiler worker is unavailable".clone(),
         };
+        defer failed.free();
         _ = compiler_accept(&server.workspace, &failed);
         server.workspace.files[index].compiler_requested = false;
         server_publish_ready(server, output);
@@ -661,18 +661,18 @@ server_document_request :: (
 server_flush_pending :: (server: *Server, output: *File) {
     pending := value_take(&server.pending_requests);
     defer pending.free();
-    for request: pending.view() {
+    for i: 0..pending.count {
+        request := &pending[i];
         obsolete := request.epoch != server.workspace.compiler_epoch;
         ready := server.workspace.files[request.file].compiler_epoch == server.workspace.compiler_epoch;
         if !obsolete && !ready && !request.cancelled && !server.shutdown {
             // Keep the file scheduled: closing it clears its request flag
             // without changing the epoch when the buffer matches disk.
             server.workspace.files[request.file].compiler_requested = true;
-            server.pending_requests.push(request);
+            // Taking it leaves an empty request for `pending` to release.
+            server.pending_requests.push(value_take(request));
             continue;
         }
-        defer request.body.free();
-        defer request.id.free();
         if #pattern .Ok(document) = json_parse_document(request.body) {
             defer document.destroy();
             id := json_field(?&document.root, "id");
@@ -829,7 +829,7 @@ server_process :: (server: *Server, output: *File, message: *Json, body: str = "
         server.workspace.files[file].compiler_epoch != server.workspace.compiler_epoch {
         // Re-encoding can fail, for example on a non-finite number, and
         // would lose the id. Keep the original text when there is one.
-        text: str;
+        text: String;
         if body.count > 0 text = body.clone();
         else {
             encoded: String_Builder;
@@ -895,10 +895,6 @@ run_language_server :: () -> s32 {
         events.free();
         jobs.close();
         jobs.free();
-        for request: server.pending_requests.view() {
-            request.body.free();
-            request.id.free();
-        }
         server.pending_requests.free();
     }
     workspace_init(&server.workspace);
@@ -938,7 +934,7 @@ run_language_server :: () -> s32 {
                 continue;
             }
             repaired := rpc_repair_surrogates(frame.body);
-            body := frame.body;
+            body: str = frame.body;
             if repaired.count > 0 body = repaired;
             if json_parse_document(body) == {
             case .Err;

@@ -219,7 +219,6 @@ workspace_test_fact_lookup :: (workspace: *Workspace, index: ssize) {
     #assert file.compiler_fact_order.count == file.compiler_facts.count;
     saved := file.compiler_facts.take();
     defer {
-        for fact: workspace.files[index].compiler_facts.view() fact.type_name.free();
         workspace.files[index].compiler_facts.free();
         workspace.files[index].compiler_facts = saved;
         workspace_index_compiler_facts(&workspace.files[index]);

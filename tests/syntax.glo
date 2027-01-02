@@ -304,7 +304,7 @@ node_text :: (file: *const Parsed_File, node: ssize) -> str {
     return file.source[file.nodes[node].start..file.nodes[node].end];
 }
 
-listed_names :: (file: *const Parsed_File, index: ssize) -> str {
+listed_names :: (file: *const Parsed_File, index: ssize) -> String {
     out: String_Builder;
     at := file.imports[index].names;
     token := syntax_listed_name(file, file.imports[index], &at);

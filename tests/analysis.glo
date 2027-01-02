@@ -19,7 +19,7 @@ symbol_named :: (workspace: *const Workspace, file: ssize, name: str) -> Symbol_
     return .{};
 }
 
-type_text :: (workspace: *Workspace, symbol: Symbol_Id) -> str {
+type_text :: (workspace: *Workspace, symbol: Symbol_Id) -> String {
     out: String_Builder;
     analysis_write_type(&out, workspace, analysis_type(workspace, symbol));
     return out.into_string();

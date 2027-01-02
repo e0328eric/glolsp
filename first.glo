@@ -58,7 +58,6 @@ glolsp_copy_file :: (source: str, destination: str) -> bool {
 // rather than failing the build.
 glolsp_warn_stale_static_library :: (library: str) {
     compiler := compiler_path();
-    defer compiler.free();
     archive := metadata(library, .follow_symlink = true).unwrap_or(.{}).modified;
     built := metadata(compiler, .follow_symlink = true).unwrap_or(.{}).modified;
     if !archive.valid || !built.valid return;
@@ -100,19 +99,19 @@ glolsp_executable :: (name: str = "glolsp") -> str {
     else return tprint("build/{}", name);
 }
 
-glolsp_default_install_prefix :: () -> str {
+glolsp_default_install_prefix :: () -> String {
     variable := "HOME";
     #if EXEC.os == .Windows variable = "USERPROFILE";
     if environment_get_or(variable, "") == {
     case .Err(failure);
         report_error(failure);
-        return "";
+        return .{};
     case .Ok(directory);
         defer directory.free();
         if directory.count > 0 return path_join(directory, ".local/glolsp");
     }
     print("{} is not set; use install --prefix DIR\n", variable);
-    return "";
+    return .{};
 }
 
 // A normal user install seeds editable configuration without overwriting it.
@@ -157,7 +156,7 @@ glolsp_build :: (
     if !glolsp_directory("build") return false;
     profile := Build_Profile.create(name);
     cache_result := absolute("build/cache");
-    cache_path: str;
+    cache_path: String;
     if cache_result == {
     case .Ok(path);
         cache_path = path;
@@ -229,7 +228,7 @@ glolsp_task :: () {
         glolsp_task_usage();
         exit(1);
     }
-    install_prefix: str;
+    install_prefix: String;
     defer install_prefix.free();
     if task == "install" {
         if args.count == 1 {
